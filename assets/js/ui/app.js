@@ -15,6 +15,7 @@
     parsed: null,
     linkValue: "",
     linkResult: null,
+    linkLoading: false,
     compareOnlyStar: false,
     compareQuery: "",
     collapsed: {},
@@ -255,7 +256,7 @@
       '<div class="hero__stat"><strong>33</strong><span>计分项满分</span></div>' +
       '<div class="hero__stat"><strong>' + counts.enabled + "</strong><span>当前关注项</span></div>" +
       "</div>" +
-      '<div class="hero__note"><span>跨域提示</span><span>纯静态页面无法直接抓取汽车之家，推荐复制对比页内容或参数文本粘贴；链接解析用于提取车型 ID 与列数。</span></div>' +
+      '<div class="hero__note"><span>跨域提示</span><span>链接解析通过汽车之家车型接口（JSONP）直接取参数，无需后端与代理；接口变更或网络受限时，用复制粘贴兜底。</span></div>' +
       "</section>";
 
     html += '<div class="import-grid">';
@@ -277,6 +278,13 @@
       html += renderLinkResult(ui.linkResult, proxy);
     }
 
+    if (ui.linkLoading) {
+      html +=
+        '<div class="callout"><div class="callout__icon">i</div><div class="callout__body">' +
+        '<div class="callout__title">正在从汽车之家拉取参数</div>' +
+        "<p>通过汽车之家车型接口（JSONP）直接读取，通常 1-3 秒；超时或接口变更时请改用下方粘贴导入。</p></div></div>";
+    }
+
     html +=
       '<details class="proxy-box"' + (proxy ? " open" : "") + ">" +
       "<summary>可选：配置自建 CORS 代理（不内置公共代理）</summary>" +
@@ -290,12 +298,13 @@
 
     html +=
       '<div class="callout callout--warn"><div class="callout__icon">!</div><div class="callout__body">' +
-      '<div class="callout__title">为什么不能「粘贴链接就自动出参数」？</div>' +
-      "<p>浏览器同源策略会拦截对汽车之家页面的跨域请求，且目标站有反爬限制；纯静态页面没有服务端可以代请求，因此无法稳定直连。</p>" +
+      '<div class="callout__title">链接解析依赖哪些接口？</div>' +
+      "<p>新版对比页的 <code>carids</code> 是不透明令牌（形如 <code>9LiW2T67xplN3T1IctnwHA==</code>），不能当车型 ID 直接用。解析按两步走：</p>" +
       "<ul>" +
-      "<li><strong>推荐</strong>：在汽车之家对比页全选复制，粘贴到右侧「粘贴网页内容」。</li>" +
-      "<li>也可以只复制参数表格文本，按「参数文本」解析（兼容 Tab / 多空格 / <code>参数名：值</code>）。</li>" +
-      "<li>可选：填写自建 CORS 代理后抓取；公共代理不稳定且有隐私风险，本项目不内置。</li>" +
+      "<li><code>Verify/PD.ashx</code> 把令牌换成数字 specid；</li>" +
+      "<li><code>Param_ListBySpecIdList.ashx</code> 按 specid 返回全量参数，<code>getspecbyspeclist.ashx</code> 返回车系/车型名。</li>" +
+      "<li>均为 JSONP 回调，天然跨域，不需要后端或代理。</li>" +
+      "<li><strong>兜底</strong>：接口改版、限流或链接过期时，在汽车之家对比页全选复制，粘贴到「粘贴网页内容」，或只复制参数表格文本用「参数文本」解析。</li>" +
       "</ul></div></div>";
 
     html += "</section>";
@@ -1018,11 +1027,43 @@
     var input = document.getElementById("linkInput");
     var value = input ? input.value : "";
     ui.linkValue = value;
-    ui.linkResult = CC.parser.parseCompareUrl(value);
-    render();
-    if (!ui.linkResult.ok) {
-      toast(ui.linkResult.message, "warn");
+    var result = CC.parser.parseCompareUrl(value);
+    ui.linkResult = result;
+    if (!result.ok) {
+      ui.linkLoading = false;
+      render();
+      toast(result.message, "warn");
+      return;
     }
+    ui.linkLoading = true;
+    render();
+    CC.parser
+      .fetchCompare(result)
+      .then(function (parsed) {
+        ui.linkLoading = false;
+        if (!parsed.ok) {
+          render();
+          toast(parsed.message, "warn", 6000);
+          return;
+        }
+        ui.parsed = parsed;
+        ui.parseError = "";
+        ui.parseInput = "";
+        if (parsed.meta && parsed.meta.specIds && parsed.meta.specIds.length) {
+          ui.linkResult = CC.parser.parseCompareUrl(value);
+          ui.linkResult.carIds = parsed.meta.specIds;
+          ui.linkResult.carCount = parsed.meta.specIds.length;
+        }
+        render();
+        toast("已从汽车之家拉取 " + parsed.cars.length + " 台车型参数，请核对预览后加入车型库", "success");
+        var preview = document.querySelector(".preview");
+        if (preview) preview.scrollIntoView({ behavior: "smooth", block: "start" });
+      })
+      .catch(function (error) {
+        ui.linkLoading = false;
+        render();
+        toast("链接解析失败：" + (error && error.message ? error.message : "未知错误") + "，请改用下方粘贴导入。", "error", 6000);
+      });
   }
 
   function saveProxy() {

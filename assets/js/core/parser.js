@@ -141,9 +141,151 @@
       seriesId: seriesId,
       host: url.hostname,
       url: url.href,
-      canFetch: false,
-      message: "已解析链接元信息。受浏览器同源策略与汽车之家风控限制，纯静态页面无法直接抓取参数，请使用下方粘贴方式，或配置自建代理。",
+      canFetch: true,
+      message: "已解析链接元信息。对比页与车型页会继续通过汽车之家车型接口自动拉取参数；若接口不可用，请改用下方粘贴方式。",
     };
+  }
+
+  /* ---------- 汽车之家接口（JSONP，无后端、无需代理） ---------- */
+
+  var API_BASE = "https://carif.api.autohome.com.cn";
+
+  function jsonp(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (typeof document === "undefined" || !document.head) {
+        reject(new Error("当前环境不支持 JSONP 请求"));
+        return;
+      }
+      var name = "__ccJsonp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+      var script = document.createElement("script");
+      var timer = global.setTimeout(function () {
+        fail(new Error("接口请求超时"));
+      }, timeoutMs || 15000);
+
+      function cleanup() {
+        global.clearTimeout(timer);
+        try {
+          delete global[name];
+        } catch (error) {
+          global[name] = undefined;
+        }
+        if (script.parentNode) script.parentNode.removeChild(script);
+      }
+
+      function fail(error) {
+        cleanup();
+        reject(error);
+      }
+
+      global[name] = function (data) {
+        cleanup();
+        resolve(data);
+      };
+      script.async = true;
+      script.onerror = function () {
+        fail(new Error("接口请求失败"));
+      };
+      script.src = url + (url.indexOf("?") === -1 ? "?" : "&") + "_callback=" + name;
+      document.head.appendChild(script);
+    });
+  }
+
+  /* 新版对比页的 carids 是不透明令牌（如 9LiW2T67xplN3T1IctnwHA==），需经 PD.ashx 换成数字 specid */
+  function resolveSpecIds(carIds) {
+    var ids = carIds.filter(Boolean);
+    if (!ids.length) return Promise.resolve([]);
+    var allNumeric = ids.every(function (id) {
+      return /^\d+$/.test(id);
+    });
+    if (allNumeric) return Promise.resolve(ids);
+    return jsonp(API_BASE + "/Verify/PD.ashx?s=" + encodeURIComponent(ids.join(","))).then(function (data) {
+      if (!data || data.returncode !== 0 || !data.result || !data.result.content) {
+        throw new Error("汽车之家未能识别该车型代码，链接可能已过期");
+      }
+      return clean(data.result.content).split(",").map(clean).filter(Boolean);
+    });
+  }
+
+  function carsFromApi(specData, paramData) {
+    var specItems = (specData && specData.result && specData.result.specitems) || [];
+    var cars = [];
+    var bySpecId = {};
+    specItems.forEach(function (item) {
+      var car = {
+        name: clean(item.seriesname) || clean(item.specname),
+        trim: clean(item.specname),
+        brand: clean(item.brandname),
+        level: clean(item.levelname),
+        params: {},
+        source: "链接导入",
+      };
+      cars.push(car);
+      bySpecId[String(item.specid)] = car;
+    });
+
+    var groups = (paramData && paramData.result && paramData.result.paramtypeitems) || [];
+    var matched = 0;
+    var unknown = 0;
+    var paramCount = 0;
+    groups.forEach(function (group) {
+      var groupName = clean(group.name);
+      (group.paramitems || []).forEach(function (item) {
+        var mapped = mapParam(item.name, groupName);
+        if (!mapped) return;
+        (item.valueitems || []).forEach(function (value) {
+          var car = bySpecId[String(value.specid)];
+          if (!car) return;
+          if (!car.params[mapped.group]) car.params[mapped.group] = {};
+          car.params[mapped.group][mapped.name] = clean(value.value);
+          paramCount += 1;
+        });
+        if (mapped.known) matched += 1;
+        else unknown += 1;
+      });
+    });
+
+    var withData = cars.filter(function (car) {
+      return Object.keys(car.params).length > 0;
+    });
+    if (!withData.length) {
+      return { ok: false, message: "汽车之家接口没有返回可识别的参数，请改用下方粘贴导入" };
+    }
+    return {
+      ok: true,
+      cars: withData,
+      meta: {
+        mode: "api",
+        carCount: withData.length,
+        paramCount: Math.round(paramCount / Math.max(withData.length, 1)),
+        matched: matched,
+        unknown: unknown,
+        skippedRows: 0,
+        headerFound: true,
+      },
+    };
+  }
+
+  /* 链接 → 车型参数：PD.ashx 解出 specid，再取车系信息与全量参数 */
+  function fetchCompare(linkResult) {
+    var ids = (linkResult && linkResult.carIds) || [];
+    if (!ids.length && linkResult && linkResult.specId) ids = [linkResult.specId];
+    if (!ids.length) {
+      return Promise.resolve({ ok: false, message: "这个链接里没有车型 ID，请改用车型对比页链接或粘贴导入" });
+    }
+    return resolveSpecIds(ids).then(function (specIds) {
+      if (!specIds.length) {
+        return { ok: false, message: "车型 ID 解析为空，请改用下方粘贴导入" };
+      }
+      var query = "speclist=" + encodeURIComponent(specIds.join(","));
+      return Promise.all([
+        jsonp(API_BASE + "/car/getspecbyspeclist.ashx?" + query + "&_appid=car"),
+        jsonp(API_BASE + "/Car/v3/Param_ListBySpecIdList.ashx?" + query + "&_appid=test"),
+      ]).then(function (responses) {
+        var built = carsFromApi(responses[0], responses[1]);
+        if (built.ok) built.meta.specIds = specIds;
+        return built;
+      });
+    });
   }
 
   /* ---------- HTML 解析 ---------- */
@@ -519,6 +661,7 @@
 
   CC.parser = {
     parseCompareUrl: parseCompareUrl,
+    fetchCompare: fetchCompare,
     parseHtml: parseHtml,
     parseText: parseText,
     parsePasted: parsePasted,
