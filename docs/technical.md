@@ -28,6 +28,7 @@
 │  ├─ css/app.css               # 设计变量、布局、表格、组件、响应式、打印
 │  └─ js/
 │     ├─ data/catalog.js        # 24 个分组 / 270 个参数目录（含 ★ 标记）
+│     ├─ data/chips.js          # 车载芯片算力库：型号、官方 TOPS、别名、双芯组合、来源
 │     ├─ data/seed.js           # 6 台内置车：全部参数 + 关注总表展示文本 + 备注 + 来源
 │     ├─ core/rules.js          # 35 项判定元数据 + 57 行关注总表布局（FOCUS_ROWS）
 │     ├─ core/scoring.js        # 参数归一化、自动判定、排名、手工校正合并
@@ -41,7 +42,7 @@
 └─ 选车对比.xlsx                 # 原始数据与口径参考
 ```
 
-脚本加载顺序：`catalog → seed → rules → scoring → parser → store → export → app`。所有模块挂载到 `window.CC`，`app.js` 在 `DOMContentLoaded` 后启动。
+脚本加载顺序：`catalog → chips → seed → rules → scoring → parser → store → export → app`。所有模块挂载到 `window.CC`，`app.js` 在 `DOMContentLoaded` 后启动。
 
 ## 3. 纯静态解析汽车之家：可行性分析与取舍
 
@@ -70,10 +71,15 @@
 
 页面按以下顺序引导：
 
-1. **粘贴链接**：解析链接类型与列数后，直接调接口拉参数，成功即进入预览。三步接口：
+1. **粘贴链接**：解析链接类型与列数后，直接调接口拉参数，成功即进入预览。接口按对比页的参数区逐一取回（缺任何一个都会少一批行）：
    `Verify/PD.ashx`（`carids` 令牌 → 数字 specid，令牌形如 `9LiW2T67xplN3T1IctnwHA==`，不能当 ID 用）→
    `car/getspecbyspeclist.ashx`（specid → 品牌/车系/车型名/级别）→
-   `Car/v3/Param_ListBySpecIdList.ashx`（specid → 全量参数）。
+   `Car/v3/Param_ListBySpecIdList.ashx`（参数 7 组 83 行）+
+   `Car/v2/Config_ListBySpecIdList.ashx`（配置 15 组 154 行，漏掉就只剩 77 行）+
+   `Car/Config_BagBySpecIdListV2.ashx`（选装包）+
+   `Koubei/GetSpecScore.ashx`（口碑综合评分）+
+   `dealer/LoadDealerPrice.ashx`（经销商参考价，按城市返价）。
+   实测 2 台车（specid 76373/79023）与对比页逐组对齐：24 组、233 个参数名（对比页 239 行含 6 个跨组重复名）。
    接口失败时给出明确错误与回退建议（改用粘贴）。
 2. **粘贴网页内容（兜底）**：在汽车之家对比页全选复制，粘贴到文本框，用 `DOMParser` 解析表格。
 3. **粘贴参数文本（兜底）**：支持 Tab 分隔的多车对比表、多空格分隔、以及「参数名：值」的单车清单。适用于从 Excel、聊天记录、网页复制出的纯文本。
@@ -91,7 +97,8 @@
 
 - 识别 `car.autohome.com.cn/duibi/chexing/`、`www.autohome.com.cn/spec/<id>/` 两类；
 - 解析 query 与 `#hash` 中的 `carids`、`column`、`adids`；`carids` 现为不透明令牌（如 `9LiW2T67xplN3T1IctnwHA==`），仅用于后续换 specid，不能当车型 ID 展示；
-- `fetchCompare` 用 JSONP 依次请求 `Verify/PD.ashx`（令牌 → specid）、`getspecbyspeclist.ashx`（车系/车型名）、`Car/v3/Param_ListBySpecIdList.ashx`（全量参数），组装成与粘贴解析一致的 `{ok, cars, meta}`；
+- `fetchCompare` 用 JSONP 依次请求 `Verify/PD.ashx`（令牌 → specid）、`getspecbyspeclist.ashx`（车系/车型名）、`Param_ListBySpecIdList.ashx` + `Config_ListBySpecIdList.ashx` + `Config_BagBySpecIdListV2.ashx` + `GetSpecScore.ashx` + `LoadDealerPrice.ashx`（参数/配置/选装包/口碑/经销商价），组装成与粘贴解析一致的 `{ok, cars, meta}`；选装包、口碑、经销商价三个接口失败可降级，不影响主参数。
+- 目录未收录的新参数（如「电池能量密度(Wh/kg)」「中控屏幕像素密度」）按接口分组原名保留，不丢弃。
 - 非法链接返回 `{ok:false, message}`。
 
 **HTML 解析 `parseHtml`**
@@ -205,23 +212,23 @@ state = {
 - **充电口后侧**：快/慢充接口位置均为「后侧」；任一在车头侧则不计分。
 - **AES**：直接复用 AEB 的判定结果，备注「同主动刹车」。
 - **辅助驾驶芯片**：值存在且不是「无/－/未标注」。
-- **算力映射表**（严格口径，未标注一律 0）：
+- **算力来源**：统一查 `data/chips.js`（型号 → 单颗官方 TOPS + 别名 + 来源），支持 `2×Orin-X / 2颗 英伟达 Drive Orin-X / 双Orin-X` 等写法，按颗数相乘（2×Orin-X = 508 TOPS）。参数导入时会自动把可推导的算力补进「芯片总算力」（注明「推算」）；未收录或官方未公开算力的型号保持未知，不参与计分。
 
-  | 芯片 | TOPS | 结果 |
+  | 芯片 | 单颗 TOPS | 结果（≥200 口径） |
   | --- | --- | --- |
-  | 高通骁龙 8650 | 200 | 达标 |
-  | 地平线 J6M / 征程 6M | 128 | 不达标 |
-  | 地平线 征程 J3 | 40 | 不达标 |
-  | 地平线 征程 J5 | 128 | 不达标 |
+  | 高通骁龙 8650 | 200（项目口径；高通稠密约 100） | 达标 |
+  | 地平线征程 6M | 128 | 不达标 |
+  | 地平线征程 3 | 5 | 不达标 |
+  | 地平线征程 5 | 128 | 不达标 |
   | 英伟达 Orin-X | 254 | 达标 |
-  | 英伟达 Orin-N | 84 | 不达标 |
-  | 华为 MDC610 | 200 | 达标 |
-  | 华为 MDC810 | 400 | 达标 |
+  | 英伟达 Orin-N / Drive Orin | 84 | 不达标 |
+  | 华为 MDC 610 | 200 | 达标 |
+  | 华为 MDC 810 | 400 | 达标 |
   | 黑芝麻 A1000 | 58 | 不达标 |
-  | Mobileye EyeQ5H | 24 | 不达标 |
+  | Mobileye EyeQ5 | 24 | 不达标 |
 
-  若「芯片总算力」字段显式写了 `xxx TOPS`，以显式值为准（如 AION i60 的 200 TOPS）。
-- **座舱流畅年限**：8295/8295P、龍鹰 6E、RK3588、8195 → ≥4 年（计分）；8155/8155P、820A、665、6125 → <4 年（不计分）；未公布 → 0 分并提示到店实测。
+  完整型号、座舱芯片与逐条来源见 `assets/js/data/chips.js`；「芯片总算力」显式写了 `xxx TOPS` 时仍以显式值为准（如 AION i60 的 200 TOPS）。
+- **座舱流畅年限（估算）**：按芯片性能等级、内存/系统版本支持、公开评测与车企常用寿命口径，估算安卓系统流畅状态下的使用年限，不是官方寿命参数。`chips.js` 为每个座舱芯片维护 `years`（如「约 5–7 年」）与 `androidYearsBasis`（依据），评分界面显示「（估算）」并在悬停/校正弹窗给出依据。≥4 年计分：8295/8775/8797/Thor 约 5–8 年、RK3588 约 4–5 年、8195 约 4–5 年、龍鹰 6E 约 5 年；8155 约 3–4 年、820A/入门平台约 2–3 年；未收录或未公布芯片 → 未知，不臆测。
 - **扬声器**：解析「6喇叭 11喇叭 (3800元)」这类文本，取最大数量判定是否 ≥8；若标配不足 8 但选装可达，计分并输出 `optionalPrice`，备注「标配 6 喇叭，选装 11 喇叭 +3800 元」。
 - **中控尺寸**：取「中控屏幕尺寸」数值 ≥15。
 - **城市 NOA**：辅助驾驶路段含「城市」。

@@ -2032,6 +2032,239 @@ ol {
   font-size: 11.5px;
 }
 
+/* ---------- 对比项选择 / 一键分析 / 数值标准 ---------- */
+
+.btn.is-on {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+}
+
+.picker-card,
+.analysis-card,
+.standards-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+
+.picker-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-card__title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.picker-card__sub {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.picker-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.picker-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 18px;
+  padding: 12px 16px;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.picker-group__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line);
+  cursor: pointer;
+}
+
+.picker-group__title input {
+  accent-color: var(--primary);
+}
+
+.picker-group__count {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 11px;
+}
+
+.picker-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 5px;
+}
+
+.picker-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.45;
+}
+
+.picker-item:hover {
+  background: var(--surface-soft);
+}
+
+.picker-item input {
+  margin-top: 2px;
+  accent-color: var(--primary);
+}
+
+.picker-card__foot {
+  padding: 8px 16px 12px;
+}
+
+.analysis-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.analysis-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.analysis-row {
+  display: grid;
+  grid-template-columns: 32px minmax(150px, 1fr) 170px minmax(180px, 1.4fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.analysis-row:hover {
+  background: #fbfdff;
+}
+
+.analysis-row__car {
+  min-width: 0;
+}
+
+.analysis-row__unmet {
+  align-content: center;
+}
+
+.standards-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.standards-table-wrap {
+  overflow-x: auto;
+}
+
+.standards-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  min-width: 620px;
+}
+
+.standards-table th,
+.standards-table td {
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.standards-table thead th {
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.standards-table tbody th {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.standards-table tr.is-custom th,
+.standards-table tr.is-custom td {
+  background: var(--primary-soft);
+}
+
+.std-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.std-input input {
+  width: 82px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.std-input input:focus {
+  outline: 2px solid var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.std-unit {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.group-tag.is-custom {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+@media (max-width: 720px) {
+  .picker-groups {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 52vh;
+  }
+
+  .analysis-row {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .analysis-row__score,
+  .analysis-row__unmet {
+    grid-column: 2;
+  }
+}
+
 /* ---------- 动画 ---------- */
 
 @keyframes fade-in {

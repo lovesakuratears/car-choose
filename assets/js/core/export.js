@@ -83,8 +83,8 @@
     return text;
   }
 
-  function buildScoreExport(cars, focus) {
-    var result = ccScoring().computeRanking(cars, focus);
+  function buildScoreExport(cars, focus, standards) {
+    var result = ccScoring().computeRanking(cars, focus, standards);
     var labels = result.rows.map(function (row) {
       return carLabel(row.car);
     });
@@ -232,8 +232,8 @@
     return download(file.filename, file.content, file.mime);
   }
 
-  function buildScoreFile(cars, focus, format) {
-    var data = buildScoreExport(cars, focus);
+  function buildScoreFile(cars, focus, standards, format) {
+    var data = buildScoreExport(cars, focus, standards);
     if (format === "csv") {
       var rows = [["选车评分（" + dateStamp() + "）"], [data.ranking.title], data.ranking.header].concat(data.ranking.rows);
       rows.push([]);
@@ -253,8 +253,8 @@
     };
   }
 
-  function exportScore(cars, focus, format) {
-    var file = buildScoreFile(cars, focus, format);
+  function exportScore(cars, focus, standards, format) {
+    var file = buildScoreFile(cars, focus, standards, format);
     return download(file.filename, file.content, file.mime);
   }
 

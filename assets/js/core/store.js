@@ -29,6 +29,33 @@
     return focus;
   }
 
+  function defaultStandards() {
+    var standards = {};
+    (CC.NUMERIC_RULES || []).forEach(function (rule) {
+      standards[rule.id] = { value: rule.numeric.value, tolerance: rule.numeric.tolerance };
+    });
+    return standards;
+  }
+
+  function readNonNegative(value) {
+    if (typeof value !== "number" || Number.isNaN(value)) return null;
+    return value >= 0 ? value : null;
+  }
+
+  function normalizeStandards(raw) {
+    var standards = defaultStandards();
+    if (!raw || typeof raw !== "object") return standards;
+    Object.keys(standards).forEach(function (ruleId) {
+      var item = raw[ruleId];
+      if (!item || typeof item !== "object") return;
+      var value = readNonNegative(item.value);
+      var tolerance = readNonNegative(item.tolerance);
+      if (value !== null) standards[ruleId].value = value;
+      if (tolerance !== null) standards[ruleId].tolerance = tolerance;
+    });
+    return standards;
+  }
+
   function initialCars() {
     return clone(CC.SEED_CARS || []).map(normalizeCar).filter(Boolean);
   }
@@ -38,6 +65,7 @@
       v: VERSION,
       cars: initialCars(),
       focus: defaultFocus(),
+      standards: defaultStandards(),
       settings: { proxyUrl: "" },
       updatedAt: Date.now(),
     };
@@ -94,6 +122,9 @@
     if (raw.reference && typeof raw.reference === "object") {
       car.reference = raw.reference;
     }
+
+    /* 芯片库更新后回填：旧数据与内置车在加载时也能补出可推导的智驾算力。 */
+    if (CC.chips && CC.chips.enrichCar) CC.chips.enrichCar(car);
 
     var scoring = CC.scoring;
     if (scoring) {
@@ -185,6 +216,7 @@
         v: VERSION,
         cars: cars,
         focus: normalizeFocus(parsed.focus),
+        standards: normalizeStandards(parsed.standards),
         settings: {
           proxyUrl: parsed.settings && typeof parsed.settings.proxyUrl === "string" ? parsed.settings.proxyUrl : "",
         },
@@ -307,6 +339,30 @@
       touch();
     }
 
+    function setStandard(ruleId, patch) {
+      var rule = CC.RULE_MAP && CC.RULE_MAP[ruleId];
+      if (!rule || !rule.numeric) return false;
+      var current = state.standards[ruleId] || { value: rule.numeric.value, tolerance: rule.numeric.tolerance };
+      var next = { value: current.value, tolerance: current.tolerance };
+      var changed = false;
+      ["value", "tolerance"].forEach(function (field) {
+        if (!patch || patch[field] === undefined) return;
+        var num = Number(patch[field]);
+        if (Number.isNaN(num) || num < 0) return;
+        next[field] = num;
+        changed = true;
+      });
+      if (!changed) return false;
+      state.standards[ruleId] = next;
+      touch();
+      return true;
+    }
+
+    function resetStandards() {
+      state.standards = defaultStandards();
+      touch();
+    }
+
     function setOverride(carId, ruleId, patch) {
       var car = state.cars.find(function (item) {
         return item.id === carId;
@@ -425,6 +481,8 @@
       setFocus: setFocus,
       setAllFocus: setAllFocus,
       resetFocus: resetFocus,
+      setStandard: setStandard,
+      resetStandards: resetStandards,
       setOverride: setOverride,
       applyOverrides: applyOverrides,
       setProxy: setProxy,

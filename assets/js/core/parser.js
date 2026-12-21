@@ -206,7 +206,88 @@
     });
   }
 
-  function carsFromApi(specData, paramData) {
+  /* 对比页的参数区由三个接口拼成：参数（param）、配置（config）、选装包（bag），缺一不可 */
+  /* 接口的 value 是 HTML 片段：含 &nbsp; 等实体与 <span>/<br> 标签，需还原成纯文本 */
+  function apiText(value) {
+    var text = String(value === null || value === undefined ? "" : value)
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+    return decodeEntities(text).replace(/[ \t]+/g, " ").trim();
+  }
+
+  var API_MARKS = { "●": "标配", "○": "选配", "◎": "选装" };
+
+  /* 一个单元格的真相在 value + sublist：value 常只是 ●/○ 图标，配置名在 sublist[].subname，文本值在 sublist[].subvalue */
+  function apiCell(value, sublist) {
+    var text = apiText(value);
+    var parts = [];
+    (sublist || []).forEach(function (sub) {
+      var subValue = apiText(sub.subvalue);
+      if (!subValue || subValue === "0") return;
+      var label = /^\d+$/.test(subValue) ? apiText(sub.subname) : subValue;
+      if (!label) return;
+      if (Number(sub.price) > 0) label += " (" + sub.price + "元)";
+      parts.push(label);
+    });
+    if (!text && parts.length) text = parts.join(" / ");
+    text = text.replace(/[●○◎]/g, function (mark) {
+      return API_MARKS[mark];
+    });
+    return text || "-";
+  }
+
+  function collectApiRows(paramData, configData, bagData, scoreData, dealerData) {
+    var rows = [];
+
+    function pushGroups(groups, itemsKey) {
+      (groups || []).forEach(function (group) {
+        var groupName = clean(group.name);
+        (group[itemsKey] || []).forEach(function (item) {
+          var values = {};
+          (item.valueitems || []).forEach(function (value) {
+            values[String(value.specid)] = apiCell(value.value, value.sublist);
+          });
+          rows.push({ group: groupName, name: item.name, values: values });
+        });
+      });
+    }
+
+    pushGroups(paramData && paramData.result && paramData.result.paramtypeitems, "paramitems");
+    pushGroups(configData && configData.result && configData.result.configtypeitems, "configitems");
+
+    ((bagData && bagData.result && bagData.result.bagtypeitems) || []).forEach(function (group) {
+      var groupName = clean(group.name) || "选装包";
+      (group.bagitems || []).forEach(function (bag) {
+        var values = {};
+        (bag.valueitems || []).forEach(function (item) {
+          values[String(bag.specid)] = apiText(item.pricedesc) + "：" + apiText(item.description);
+        });
+        rows.push({ group: groupName, name: clean(bag.name), values: values });
+      });
+    });
+
+    var scoreValues = {};
+    ((scoreData && scoreData.result) || []).forEach(function (item) {
+      if (!item.UserScore) return;
+      scoreValues[String(item.SpecId)] = Number(item.UserScore).toFixed(2) + " (" + (item.ScoreUserNum || 0) + "人)";
+    });
+    if (Object.keys(scoreValues).length) {
+      rows.push({ group: "车型信息", name: "口碑综合评分", values: scoreValues });
+    }
+
+    var dealerValues = {};
+    ((dealerData && dealerData.body && dealerData.body.item) || []).forEach(function (item) {
+      if (!item.MinPrice) return;
+      dealerValues[String(item.SpecId)] = (item.MinPrice / 10000).toFixed(2) + "万起";
+    });
+    if (Object.keys(dealerValues).length) {
+      rows.push({ group: "车型信息", name: "经销商参考价", values: dealerValues });
+    }
+
+    return rows;
+  }
+
+  function carsFromApi(specData, apiResponses) {
     var specItems = (specData && specData.result && specData.result.specitems) || [];
     var cars = [];
     var bySpecId = {};
@@ -223,25 +304,22 @@
       bySpecId[String(item.specid)] = car;
     });
 
-    var groups = (paramData && paramData.result && paramData.result.paramtypeitems) || [];
+    var rows = collectApiRows(apiResponses[0], apiResponses[1], apiResponses[2], apiResponses[3], apiResponses[4]);
     var matched = 0;
     var unknown = 0;
     var paramCount = 0;
-    groups.forEach(function (group) {
-      var groupName = clean(group.name);
-      (group.paramitems || []).forEach(function (item) {
-        var mapped = mapParam(item.name, groupName);
-        if (!mapped) return;
-        (item.valueitems || []).forEach(function (value) {
-          var car = bySpecId[String(value.specid)];
-          if (!car) return;
-          if (!car.params[mapped.group]) car.params[mapped.group] = {};
-          car.params[mapped.group][mapped.name] = clean(value.value);
-          paramCount += 1;
-        });
-        if (mapped.known) matched += 1;
-        else unknown += 1;
+    rows.forEach(function (row) {
+      var mapped = mapParam(row.name, row.group);
+      if (!mapped) return;
+      Object.keys(row.values).forEach(function (specId) {
+        var car = bySpecId[specId];
+        if (!car) return;
+        if (!car.params[mapped.group]) car.params[mapped.group] = {};
+        car.params[mapped.group][mapped.name] = row.values[specId];
+        paramCount += 1;
       });
+      if (mapped.known) matched += 1;
+      else unknown += 1;
     });
 
     var withData = cars.filter(function (car) {
@@ -250,6 +328,7 @@
     if (!withData.length) {
       return { ok: false, message: "汽车之家接口没有返回可识别的参数，请改用下方粘贴导入" };
     }
+    enrichCars(withData);
     return {
       ok: true,
       cars: withData,
@@ -265,7 +344,7 @@
     };
   }
 
-  /* 链接 → 车型参数：PD.ashx 解出 specid，再取车系信息与全量参数 */
+  /* 链接 → 车型参数：PD.ashx 解出 specid，再取车系信息、参数、配置、选装包、口碑分 */
   function fetchCompare(linkResult) {
     var ids = (linkResult && linkResult.carIds) || [];
     if (!ids.length && linkResult && linkResult.specId) ids = [linkResult.specId];
@@ -277,11 +356,22 @@
         return { ok: false, message: "车型 ID 解析为空，请改用下方粘贴导入" };
       }
       var query = "speclist=" + encodeURIComponent(specIds.join(","));
+      var optional = function (promise) {
+        return promise.catch(function () {
+          return null;
+        });
+      };
       return Promise.all([
         jsonp(API_BASE + "/car/getspecbyspeclist.ashx?" + query + "&_appid=car"),
         jsonp(API_BASE + "/Car/v3/Param_ListBySpecIdList.ashx?" + query + "&_appid=test"),
+        jsonp(API_BASE + "/Car/v2/Config_ListBySpecIdList.ashx?" + query),
+        optional(jsonp(API_BASE + "/Car/Config_BagBySpecIdListV2.ashx?" + query)),
+        optional(jsonp(API_BASE + "/Koubei/GetSpecScore.ashx?specIds=" + encodeURIComponent(specIds.join(",")))),
+        optional(
+          jsonp(API_BASE + "/dealer/LoadDealerPrice.ashx?type=2&specid=" + encodeURIComponent(specIds.join(",")))
+        ),
       ]).then(function (responses) {
-        var built = carsFromApi(responses[0], responses[1]);
+        var built = carsFromApi(responses[0], [responses[1], responses[2], responses[3], responses[4], responses[5]]);
         if (built.ok) built.meta.specIds = specIds;
         return built;
       });
@@ -476,6 +566,7 @@
     if (!withData.length) {
       return { ok: false, message: "解析到了表格，但没有识别出有效参数，请换用参数文本粘贴" };
     }
+    enrichCars(withData);
     return {
       ok: true,
       cars: withData,
@@ -586,6 +677,7 @@
     if (!paramCount) {
       return { ok: false, message: "没有识别到「参数名：值」格式的内容" };
     }
+    enrichCar(car);
     return {
       ok: true,
       cars: [car],
@@ -634,6 +726,17 @@
   }
 
   /* ---------- 导入后整理 ---------- */
+
+  /* 拉到参数后立即补齐芯片算力：型号可识别且官方有 TOPS 时才写入，未知保持原样。 */
+  function enrichCar(car) {
+    if (CC.chips && CC.chips.enrichCar) CC.chips.enrichCar(car);
+    return car;
+  }
+
+  function enrichCars(cars) {
+    (cars || []).forEach(enrichCar);
+    return cars;
+  }
 
   function buildCarKey(car) {
     return (norm(car.name) + "|" + norm(car.trim || "")).trim();

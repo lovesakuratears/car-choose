@@ -10,6 +10,7 @@
       label: "落地 ≤15 万（预算内）",
       desc: "落地参考估算 = 经销商参考价 + 购置税（车价/1.13×5%）+ 保险约 0.45 万 + 上牌杂费 0.05 万；≤15 万计分。",
       scored: true,
+      numeric: { direction: "max", value: 15, tolerance: 0, unit: "万", target: "落地参考价", step: 0.1 },
     },
     {
       id: "width",
@@ -17,6 +18,7 @@
       label: "车宽 ≤1920mm（1.9m 左右，超 20mm 内可接受）",
       desc: "用户要 1.9m 左右且尽量小于，≤1920mm 视为可接受（仅超 1.9m 约 20mm），计 1 分。",
       scored: true,
+      numeric: { direction: "max", value: 1900, tolerance: 20, unit: "mm", target: "车宽", step: 10 },
     },
     {
       id: "compact",
@@ -45,6 +47,7 @@
       label: "800V 高压平台",
       desc: "「高压平台(V)」标 800V，或参数明确标注 800V 才计分；400V 或未标注记 0。",
       scored: true,
+      numeric: { direction: "min", value: 800, tolerance: 0, unit: "V", target: "高压平台", step: 50 },
     },
     {
       id: "multilink",
@@ -106,8 +109,9 @@
       id: "tops",
       group: "智驾",
       label: "芯片算力 ≥200 TOPS",
-      desc: "严格口径：≥200 TOPS 才计分。J6M 128T 不达标、J3 约 40T 不达标；高通 8650 按 200 计；未标注记 0。",
+      desc: "严格口径：≥200 TOPS 才计分。J6M 128T 不达标、J3 5T 不达标；高通 8650 按 200 计；双芯按单颗算力×颗数（2×Orin-X = 508）；未标注记 0。",
       scored: true,
+      numeric: { direction: "min", value: 200, tolerance: 0, unit: "TOPS", target: "芯片算力", step: 50 },
     },
     {
       id: "lidar",
@@ -115,6 +119,7 @@
       label: "激光雷达",
       desc: "激光雷达数量 ≥1 计分。",
       scored: true,
+      numeric: { direction: "min", value: 1, tolerance: 0, unit: "个", target: "激光雷达数量", step: 1 },
     },
     {
       id: "cityNoa",
@@ -150,6 +155,7 @@
       label: "中控屏 ≥15 英寸",
       desc: "中控屏对角尺寸 ≥15 英寸计分（14.6 英寸记 0）。",
       scored: true,
+      numeric: { direction: "min", value: 15, tolerance: 0, unit: "英寸", target: "中控屏尺寸", step: 0.1 },
     },
     {
       id: "cockpitChip",
@@ -162,7 +168,7 @@
       id: "cockpitYears",
       group: "座舱车机",
       label: "车机可流畅用 ≥4 年",
-      desc: "8295/8295P、龍鹰 6E、RK3588 等近两年平台计分；8155P 约 3–4 年记 0；未公布记 0。",
+      desc: "按芯片性能等级、内存/系统版本支持与公开评测，估算安卓系统流畅状态下的使用年限（非官方参数）：≥4 年计分，8295/8775/8797 约 5–7 年，8155 约 3–4 年；估算依据见芯片库，未收录芯片保持未知。",
       scored: true,
     },
     {
@@ -185,6 +191,7 @@
       label: "无线充电 ≥50W",
       desc: "手机无线充电功率 ≥50W 计分；无此配置记 0。",
       scored: true,
+      numeric: { direction: "min", value: 50, tolerance: 0, unit: "W", target: "无线充电功率", step: 10 },
     },
     {
       id: "seatHeat",
@@ -213,6 +220,7 @@
       label: "扬声器 ≥8 个",
       desc: "标配 ≥8 计分；标配不足但可选装升级到 ≥8 同样计分，并注明「选装 +X 元」。",
       scored: true,
+      numeric: { direction: "min", value: 8, tolerance: 0, unit: "个", target: "扬声器数量", step: 1 },
     },
     {
       id: "heatPump",
@@ -258,6 +266,16 @@
 
   var SCORED_RULES = RULES.filter(function (rule) {
     return rule.scored;
+  });
+
+  /* 带数值阈值的判定项：阈值与容差可由用户在评分页调整。 */
+  var NUMERIC_RULES = RULES.filter(function (rule) {
+    return Boolean(rule.numeric);
+  });
+
+  var STANDARD_DEFAULTS = {};
+  NUMERIC_RULES.forEach(function (rule) {
+    STANDARD_DEFAULTS[rule.id] = { value: rule.numeric.value, tolerance: rule.numeric.tolerance };
   });
 
   /* 与 选车对比.xlsx「我的关注」逐行对应：分组、顺序、信息行与计分行一致。 */
@@ -396,6 +414,8 @@
   global.CC.FOCUS_ROWS = FOCUS_ROWS;
   global.CC.FOCUS_ROW_MAP = FOCUS_ROW_MAP;
   global.CC.FOCUS_GROUPS = FOCUS_GROUPS;
+  global.CC.NUMERIC_RULES = NUMERIC_RULES;
+  global.CC.STANDARD_DEFAULTS = STANDARD_DEFAULTS;
 })(typeof window !== "undefined" ? window : globalThis);
 
 if (typeof module !== "undefined" && module.exports) {
@@ -407,5 +427,7 @@ if (typeof module !== "undefined" && module.exports) {
     FOCUS_ROWS: globalThis.CC.FOCUS_ROWS,
     FOCUS_ROW_MAP: globalThis.CC.FOCUS_ROW_MAP,
     FOCUS_GROUPS: globalThis.CC.FOCUS_GROUPS,
+    NUMERIC_RULES: globalThis.CC.NUMERIC_RULES,
+    STANDARD_DEFAULTS: globalThis.CC.STANDARD_DEFAULTS,
   };
 }

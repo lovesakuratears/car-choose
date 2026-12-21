@@ -18,6 +18,9 @@
     linkLoading: false,
     compareOnlyStar: false,
     compareQuery: "",
+    compareSelected: null,
+    comparePicker: false,
+    analysisOn: false,
     collapsed: {},
     confirmResolver: null,
   };
@@ -178,6 +181,57 @@
     return groups;
   }
 
+  /* 全部参数页的对比项选择：ui.compareSelected 为 null 时视为全选。 */
+  function compareKey(group, name) {
+    return group + "::" + name;
+  }
+
+  function isCompareSelected(group, name) {
+    if (!ui.compareSelected) return true;
+    return ui.compareSelected[compareKey(group, name)] !== false;
+  }
+
+  function compareSelectionCount(groups) {
+    var total = 0;
+    var selected = 0;
+    groups.forEach(function (group) {
+      group.items.forEach(function (item) {
+        total += 1;
+        if (isCompareSelected(group.title, item.name)) selected += 1;
+      });
+    });
+    return { selected: selected, total: total };
+  }
+
+  function setCompareAll(groups, enabled) {
+    if (!ui.compareSelected) ui.compareSelected = {};
+    groups.forEach(function (group) {
+      group.items.forEach(function (item) {
+        ui.compareSelected[compareKey(group.title, item.name)] = Boolean(enabled);
+      });
+    });
+  }
+
+  function setCompareGroup(groups, groupName, enabled) {
+    var group = groups.find(function (entry) {
+      return entry.title === groupName;
+    });
+    if (!group) return;
+    if (!ui.compareSelected) ui.compareSelected = {};
+    group.items.forEach(function (item) {
+      ui.compareSelected[compareKey(group.title, item.name)] = Boolean(enabled);
+    });
+  }
+
+  function setCompareFocusOnly(groups) {
+    if (!ui.compareSelected) ui.compareSelected = {};
+    groups.forEach(function (group) {
+      group.items.forEach(function (item) {
+        ui.compareSelected[compareKey(group.title, item.name)] = Boolean(item.star);
+      });
+    });
+  }
+
   function renderHeaderMeta() {
     if (!els.headerMeta) return;
     var state = store.getState();
@@ -299,10 +353,12 @@
     html +=
       '<div class="callout callout--warn"><div class="callout__icon">!</div><div class="callout__body">' +
       '<div class="callout__title">链接解析依赖哪些接口？</div>' +
-      "<p>新版对比页的 <code>carids</code> 是不透明令牌（形如 <code>9LiW2T67xplN3T1IctnwHA==</code>），不能当车型 ID 直接用。解析按两步走：</p>" +
+      "<p>新版对比页的 <code>carids</code> 是不透明令牌（形如 <code>9LiW2T67xplN3T1IctnwHA==</code>），不能当车型 ID 直接用。对比页的参数区由多组接口拼成，解析时逐个取回：</p>" +
       "<ul>" +
       "<li><code>Verify/PD.ashx</code> 把令牌换成数字 specid；</li>" +
-      "<li><code>Param_ListBySpecIdList.ashx</code> 按 specid 返回全量参数，<code>getspecbyspeclist.ashx</code> 返回车系/车型名。</li>" +
+      "<li><code>Param_ListBySpecIdList.ashx</code> 回参数 7 组（基本参数/车身/电动机/变速箱/底盘转向/车轮制动/电池充电）；</li>" +
+      "<li><code>Config_ListBySpecIdList.ashx</code> 回配置 15 组（安全/驾驶/内外饰/座椅/空调等），缺了它就只剩 77 行；</li>" +
+      "<li><code>Config_BagBySpecIdListV2.ashx</code> 选装包、<code>GetSpecScore.ashx</code> 口碑分、<code>LoadDealerPrice.ashx</code> 经销商报价；</li>" +
       "<li>均为 JSONP 回调，天然跨域，不需要后端或代理。</li>" +
       "<li><strong>兜底</strong>：接口改版、限流或链接过期时，在汽车之家对比页全选复制，粘贴到「粘贴网页内容」，或只复制参数表格文本用「参数文本」解析。</li>" +
       "</ul></div></div>";
@@ -463,7 +519,8 @@
         "全部参数",
         "全部参数对比",
         "纵向布局：每一行一个参数，每一列一台车。增删车型与评分页实时联动。",
-        '<a class="btn btn--primary" href="#/import">+ 添加车型</a>' +
+        '<button class="btn btn--dark" type="button" data-action="analyze-compare">一键分析</button>' +
+          '<a class="btn btn--primary" href="#/import">+ 添加车型</a>' +
           '<button class="btn" type="button" data-action="export-compare" data-format="csv">导出 CSV</button>' +
           '<button class="btn" type="button" data-action="export-compare" data-format="xls">导出 Excel</button>'
       );
@@ -482,11 +539,13 @@
     var totalRows = groups.reduce(function (sum, group) {
       return sum + group.items.length;
     }, 0);
-    var scores = CC.scoring.scoreMap(cars, state.focus);
+    var selection = compareSelectionCount(groups);
+    var scores = CC.scoring.scoreMap(cars, state.focus, state.standards);
 
     var html = head;
     html +=
-      '<div class="toolbar"><span class="count-pill"><strong>' + cars.length + "</strong> 台车型 · <strong>" + totalRows + "</strong> 行参数 · <span id=\"compareResultCount\"></span></span>" +
+      '<div class="toolbar"><span class="count-pill"><strong>' + cars.length + "</strong> 台车型 · 已选 <strong>" + selection.selected + "/" + selection.total + "</strong> 行 · <span id=\"compareResultCount\"></span></span>" +
+      '<button class="btn btn--sm' + (ui.comparePicker ? " is-on" : "") + '" type="button" data-action="toggle-picker" aria-expanded="' + (ui.comparePicker ? "true" : "false") + '">选择对比项 ▾</button>' +
       '<label class="switch"><input type="checkbox" data-role="compare-star"' + (ui.compareOnlyStar ? " checked" : "") + ">只看关注项 ★</label>" +
       '<div class="toolbar__spacer"></div>' +
       '<div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>' +
@@ -495,6 +554,9 @@
       '<button class="btn btn--sm" type="button" data-action="expand-all">全部展开</button>' +
       '<button class="btn btn--sm" type="button" data-action="collapse-all">全部收起</button>' +
       "</div>";
+
+    html += renderComparePicker(groups);
+    html += renderCompareAnalysis(cars, state);
 
     html += '<div class="table-wrap"><table class="data-table" id="compareTable"><thead><tr><th class="th-param">参数项</th>';
     cars.forEach(function (car) {
@@ -530,7 +592,7 @@
         });
         var searchText = (item.name + " " + group.title + " " + values.join(" ")).toLowerCase();
         html +=
-          '<tr class="param-row' + (item.star ? " is-star" : "") + '" data-group="' + esc(group.title) + '" data-star="' + (item.star ? "1" : "0") + '" data-search="' + esc(searchText) + '">' +
+          '<tr class="param-row' + (item.star ? " is-star" : "") + '" data-group="' + esc(group.title) + '" data-name="' + esc(item.name) + '" data-star="' + (item.star ? "1" : "0") + '" data-search="' + esc(searchText) + '">' +
           '<th scope="row"><span class="param-name">' + (item.star ? '<span class="star-mark" title="关注项">★</span>' : "") + esc(item.name) + "</span></th>";
         values.forEach(function (value) {
           var empty = value === "—" || value === "";
@@ -549,6 +611,98 @@
     applyCompareFilter();
   }
 
+  function renderComparePicker(groups) {
+    if (!ui.comparePicker) return "";
+    var counts = compareSelectionCount(groups);
+    var html =
+      '<section class="picker-card" aria-label="选择对比项"><div class="picker-card__head"><div>' +
+      '<div class="picker-card__title">选择对比项</div>' +
+      '<div class="picker-card__sub">只显示并对比勾选的参数行，已选 ' + counts.selected + " / " + counts.total + " 项。</div></div>" +
+      '<div class="picker-actions">' +
+      '<button class="btn btn--sm" type="button" data-action="picker-all">全选</button>' +
+      '<button class="btn btn--sm" type="button" data-action="picker-none">清空</button>' +
+      '<button class="btn btn--sm" type="button" data-action="picker-focus">只选关注项 ★</button>' +
+      '<button class="btn btn--sm" type="button" data-action="picker-close">收起</button>' +
+      "</div></div>" +
+      '<div class="picker-groups">';
+
+    groups.forEach(function (group) {
+      var selected = group.items.filter(function (item) {
+        return isCompareSelected(group.title, item.name);
+      }).length;
+      html +=
+        '<div class="picker-group"><label class="picker-group__title"><input type="checkbox" data-picker-group="' + esc(group.title) + '"' + (selected ? " checked" : "") + ">" +
+        "<span>" + esc(group.title) + '</span><span class="picker-group__count">' + selected + "/" + group.items.length + "</span></label>" +
+        '<div class="picker-items">';
+      group.items.forEach(function (item) {
+        html +=
+          '<label class="picker-item"' + (item.star ? ' title="关注项"' : "") + '><input type="checkbox" data-picker-key="' + esc(compareKey(group.title, item.name)) + '"' + (isCompareSelected(group.title, item.name) ? " checked" : "") + ">" +
+          "<span>" + (item.star ? "★ " : "") + esc(item.name) + "</span></label>";
+      });
+      html += "</div></div>";
+    });
+
+    html +=
+      '</div><div class="picker-card__foot"><span class="hint">勾选状态在本次浏览内保留；搜索与「只看关注项」会在所选范围内继续筛选。</span></div></section>';
+    return html;
+  }
+
+  function renderCompareAnalysis(cars, state) {
+    if (!ui.analysisOn) return "";
+    var result = CC.scoring.computeRanking(cars, state.focus, state.standards);
+    var numericRules = CC.NUMERIC_RULES || [];
+    var customCount = numericRules.filter(function (rule) {
+      var std = CC.scoring.numericLimit(rule.id, state.standards);
+      return std && std.custom;
+    }).length;
+    var criteria = numericRules
+      .map(function (rule) {
+        var std = CC.scoring.numericLimit(rule.id, state.standards);
+        return std.target + (std.direction === "max" ? " ≤ " : " ≥ ") + std.limit + std.unit;
+      })
+      .join(" · ");
+
+    var html =
+      '<section class="analysis-card"><div class="card__head card__head--pad"><div>' +
+      '<h2 class="card__title">一键分析结果</h2>' +
+      '<p class="card__sub">按「关注评分」当前标准对每台车打分：' + result.total + " 个计分项，" +
+      (customCount ? customCount + " 项使用自定义数值标准" : "全部使用默认数值标准") +
+      "。数值口径：" + esc(criteria) + "。</p></div>" +
+      '<div class="analysis-actions"><span class="badge badge--primary">' + result.rows.length + " 台参与</span>" +
+      '<button class="btn btn--sm" type="button" data-action="close-analysis">收起</button></div></div>' +
+      '<div class="analysis-list">';
+
+    result.rows.forEach(function (row) {
+      var rankClass = row.rank === 1 ? " is-first" : row.rank === 2 ? " is-second" : row.rank === 3 ? " is-third" : "";
+      var pct = row.total ? Math.round((row.score / row.total) * 100) : 0;
+      var shown = row.unmet.slice(0, 5);
+      html +=
+        '<div class="analysis-row"><span class="rank-badge' + rankClass + '">' + row.rank + "</span>" +
+        '<div class="analysis-row__car"><div class="car-cell__name">' + esc(row.car.name) + "</div>" +
+        '<div class="car-cell__trim">' + esc(row.car.trim || "未填写版本") + "</div>" +
+        '<div class="car-cell__tags"><span class="badge">落地 ' + (row.landing === null ? "—" : formatWan(row.landing)) + "</span></div></div>" +
+        '<div class="analysis-row__score"><div class="score-cell__num">' + row.score + '<span>/ ' + row.total + "</span></div>" +
+        '<div class="score-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="hint">' + (row.total ? (row.fail ? "未达标 " + row.fail + " 项 · " + pct + "%" : "全部满足 · 100%") : "未选择计分项") + "</div></div>" +
+        '<div class="analysis-row__unmet chip-list">' +
+        (shown.length
+          ? shown
+              .map(function (item) {
+                var chipClass = item.status === "unknown" ? "chip chip--unknown" : "chip chip--fail";
+                var chipTitle = item.note + (item.basis ? "（依据：" + item.basis + "）" : "");
+                return '<span class="' + chipClass + '" title="' + esc(chipTitle) + '">' + esc(item.label) + "</span>";
+              })
+              .join("")
+          : '<span class="badge badge--pass">全部满足</span>') +
+        (row.unmet.length > shown.length ? '<span class="unmet-more">+' + (row.unmet.length - shown.length) + " 项</span>" : "") +
+        "</div></div>";
+    });
+
+    html +=
+      "</div><div class=\"picker-card__foot\"><span class=\"hint\">分析口径与「关注评分」一致；如要调整数值阈值，请到关注评分页的「数值筛选标准」。</span></div></section>";
+    return html;
+  }
+
   function applyCompareFilter() {
     var table = document.getElementById("compareTable");
     if (!table) return;
@@ -556,14 +710,17 @@
     var onlyStar = ui.compareOnlyStar;
     var visibleCount = 0;
     var groupVisible = {};
+    var groupSelected = {};
     var rows = table.querySelectorAll("tr.param-row");
     for (var i = 0; i < rows.length; i += 1) {
       var row = rows[i];
       var group = row.getAttribute("data-group");
       var star = row.getAttribute("data-star") === "1";
+      var selected = isCompareSelected(group, row.getAttribute("data-name"));
       var haystack = row.getAttribute("data-search") || "";
-      var matches = (!query || haystack.indexOf(query) !== -1) && (!onlyStar || star);
+      var matches = selected && (!query || haystack.indexOf(query) !== -1) && (!onlyStar || star);
       var visible = matches && (query ? true : onlyStar ? true : !ui.collapsed[group]);
+      if (selected) groupSelected[group] = (groupSelected[group] || 0) + 1;
       row.hidden = !visible;
       if (visible) {
         visibleCount += 1;
@@ -574,8 +731,20 @@
     for (var j = 0; j < groupRows.length; j += 1) {
       var groupRow = groupRows[j];
       var groupName = groupRow.getAttribute("data-group-row");
-      var show = !query && !onlyStar ? true : Boolean(groupVisible[groupName]);
+      var show = !query && !onlyStar ? Boolean(groupSelected[groupName]) : Boolean(groupVisible[groupName]);
       groupRow.hidden = !show;
+    }
+    var groupBoxes = document.querySelectorAll("[data-picker-group]");
+    for (var k = 0; k < groupBoxes.length; k += 1) {
+      var box = groupBoxes[k];
+      var container = box.closest(".picker-group");
+      var itemBoxes = container ? container.querySelectorAll("[data-picker-key]") : [];
+      var checkedCount = 0;
+      for (var m = 0; m < itemBoxes.length; m += 1) {
+        if (itemBoxes[m].checked) checkedCount += 1;
+      }
+      box.checked = itemBoxes.length > 0 && checkedCount === itemBoxes.length;
+      box.indeterminate = checkedCount > 0 && checkedCount < itemBoxes.length;
     }
     var countEl = document.getElementById("compareResultCount");
     if (countEl) {
@@ -623,6 +792,40 @@
     return html;
   }
 
+  function renderStandardsCard(state) {
+    var rules = CC.NUMERIC_RULES || [];
+    if (!rules.length) return "";
+    var customCount = rules.filter(function (rule) {
+      var std = CC.scoring.numericLimit(rule.id, state.standards);
+      return std && std.custom;
+    }).length;
+
+    var html =
+      '<section class="standards-card"><div class="card__head card__head--pad"><div>' +
+      '<h2 class="card__title">数值筛选标准</h2>' +
+      '<p class="card__sub">带数值的判定项可自行设定阈值与容差：车宽示例「阈值 1900 + 容差 20」即 ≤1920mm 视为满足；算力、屏尺寸、无线充电等按 ≥阈值 − 容差。改完立即重算分数与一键分析。</p>' +
+      '</div><div class="standards-card__actions">' +
+      (customCount ? '<span class="badge badge--primary">' + customCount + " 项已自定义</span>" : '<span class="badge">默认口径</span>') +
+      '<button class="btn btn--sm" type="button" data-action="standards-reset">恢复默认</button></div></div>' +
+      '<div class="standards-table-wrap"><table class="standards-table"><thead><tr><th>判定项</th><th>阈值</th><th>容差</th><th>当前口径</th></tr></thead><tbody>';
+
+    rules.forEach(function (rule) {
+      var std = CC.scoring.numericLimit(rule.id, state.standards);
+      var current = state.standards[rule.id] || {};
+      var value = typeof current.value === "number" ? current.value : rule.numeric.value;
+      var tolerance = typeof current.tolerance === "number" ? current.tolerance : rule.numeric.tolerance;
+      html +=
+        "<tr" + (std.custom ? ' class="is-custom"' : "") + '><th scope="row">' + esc(rule.label) + "</th>" +
+        '<td><span class="std-input"><input type="number" min="0" step="' + rule.numeric.step + '" inputmode="decimal" data-standard-rule="' + rule.id + '" data-standard-field="value" value="' + value + '" aria-label="' + esc(rule.label + " 阈值") + '"><span class="std-unit">' + esc(rule.numeric.unit) + "</span></span></td>" +
+        '<td><span class="std-input"><input type="number" min="0" step="' + rule.numeric.step + '" inputmode="decimal" data-standard-rule="' + rule.id + '" data-standard-field="tolerance" value="' + tolerance + '" aria-label="' + esc(rule.label + " 容差") + '"><span class="std-unit">' + esc(rule.numeric.unit) + "</span></span></td>" +
+        '<td class="nowrap">' + esc(std.target + (std.direction === "max" ? " ≤ " : " ≥ ") + std.limit + std.unit) +
+        (std.custom ? ' <span class="group-tag is-custom">自定义</span>' : "") + "</td></tr>";
+    });
+
+    html += "</tbody></table></div></section>";
+    return html;
+  }
+
   function renderScore() {
     var state = store.getState();
     var cars = state.cars;
@@ -646,7 +849,7 @@
       return;
     }
 
-    var result = CC.scoring.computeRanking(cars, state.focus);
+    var result = CC.scoring.computeRanking(cars, state.focus, state.standards);
     var best = result.rows[0];
 
     var html = head + '<div class="score-layout">' + renderFocusPanel(state) + '<div class="score-main">';
@@ -657,6 +860,8 @@
       '<div class="stat-card"><span>计分项</span><strong>' + result.total + " <small>/ 33 默认</small></strong></div>" +
       '<div class="stat-card"><span>最高分</span><strong>' + (best ? best.score : "—") + " <small>/ " + result.total + "</small></strong></div>" +
       "</div>";
+
+    html += renderStandardsCard(state);
 
     if (!result.total) {
       html +=
@@ -737,7 +942,9 @@
     if (item && item.manual) {
       return { text: note || stripMarks(cached) || "—", missing: false };
     }
-    return { text: stripMarks(cached) || note || "—", missing: false };
+    /* 座舱流畅年限是动态估算，优先展示芯片库的「约 X 年（估算）」，不被旧展示缓存覆盖。 */
+    var text = row.id === "cockpitYears" ? note || stripMarks(cached) : stripMarks(cached) || note;
+    return { text: text || "—", missing: false };
   }
 
   function renderFocusCell(car, row, item) {
@@ -773,6 +980,7 @@
     var title =
       carLabel(car) + " · " + row.label + "：" + statusText(status) +
       (content.text ? " · " + content.text : "") +
+      (item && item.basis ? " · 依据：" + item.basis : "") +
       (item && item.optionalPrice ? " · 选装 +" + item.optionalPrice + " 元" : "");
     var inner =
       '<span class="cell-status__main">' + mark +
@@ -852,10 +1060,15 @@
       if (!rows.length) return;
       html += '<tr class="matrix-group"><th class="rule-col" colspan="' + (cars.length + 1) + '">' + esc(groupName) + "</th></tr>";
       rows.forEach(function (row) {
+        var std = CC.scoring.numericLimit(row.id, state.standards);
+        var customTag = std && std.custom
+          ? '<span class="group-tag is-custom" title="自定义口径：' + esc(std.target + (std.direction === "max" ? " ≤ " : " ≥ ") + std.limit + std.unit) + '">自定义标准</span>'
+          : "";
         html +=
           '<tr><th class="rule-col"><div class="rule-cell__label">' + esc(row.label) + "</div>" +
           '<div class="rule-cell__meta">' +
           (row.type === "info" ? '<span class="group-tag">信息</span>' : row.type === "scored" ? '<span class="group-tag is-scored-tag">计分</span>' : row.type === "marker" ? '<span class="group-tag">单独标记</span>' : '<span class="group-tag">不计分</span>') +
+          customTag +
           '<button class="rule-desc-btn" type="button" data-action="show-rule-desc" data-rule="' + row.id + '" title="查看口径说明">?</button></div></th>';
         cars.forEach(function (car) {
           var entry = byCar[car.id];
@@ -906,14 +1119,14 @@
       return item.id === carId;
     });
     if (!car) return;
-    var evaluated = CC.scoring.evaluateCar(car);
+    var evaluated = CC.scoring.evaluateCar(car, state.standards);
     var byId = {};
     evaluated.forEach(function (item) {
       byId[item.id] = item;
     });
     var autoById = {};
     CC.scoring
-      .evaluateCar(Object.assign({}, car, { overrides: {} }))
+      .evaluateCar(Object.assign({}, car, { overrides: {} }), state.standards)
       .forEach(function (item) {
         autoById[item.id] = item;
       });
@@ -926,7 +1139,8 @@
       var override = overrides[rule.id];
       var status = override ? override.status : "auto";
       var autoText = rule.scored
-        ? statusMark(autoItem.status) + " " + statusText(autoItem.status) + (autoItem.note ? " · " + autoItem.note : "")
+        ? statusMark(autoItem.status) + " " + statusText(autoItem.status) + (autoItem.note ? " · " + autoItem.note : "") +
+          (autoItem.basis ? "（依据：" + autoItem.basis + "）" : "")
         : "不计分标记";
       rows +=
         '<tr data-rule-row data-rule="' + rule.id + '"><td class="correction-rule"><strong>' + esc(rule.label) + "</strong><span>" + esc(rule.group) + (rule.scored ? " · 计分" : " · 不计分") + "</span></td>" +
@@ -1290,11 +1504,11 @@
       toast("还没有车型可导出", "warn");
       return;
     }
-    var file = CC.export.buildScoreFile(state.cars, state.focus, format);
+    var file = CC.export.buildScoreFile(state.cars, state.focus, state.standards, format);
     if (CC.export.download(file.filename, file.content, file.mime)) {
       toast("已生成导出文件", "success");
     } else {
-      showExportFallback(CC.export.buildScoreFile(state.cars, state.focus, "csv"));
+      showExportFallback(CC.export.buildScoreFile(state.cars, state.focus, state.standards, "csv"));
     }
   }
 
@@ -1385,6 +1599,40 @@
         ui.collapsed = {};
         render();
         break;
+      case "toggle-picker":
+        ui.comparePicker = !ui.comparePicker;
+        render();
+        break;
+      case "picker-all":
+        setCompareAll(allGroups(store.getState().cars), true);
+        render();
+        break;
+      case "picker-none":
+        setCompareAll(allGroups(store.getState().cars), false);
+        render();
+        toast("已清空对比项选择", "warn");
+        break;
+      case "picker-focus":
+        setCompareFocusOnly(allGroups(store.getState().cars));
+        render();
+        break;
+      case "picker-close":
+        ui.comparePicker = false;
+        render();
+        break;
+      case "analyze-compare":
+        ui.analysisOn = true;
+        render();
+        toast("已按当前标准完成分析", "success");
+        break;
+      case "close-analysis":
+        ui.analysisOn = false;
+        render();
+        break;
+      case "standards-reset":
+        store.resetStandards();
+        toast("已恢复默认数值标准", "success");
+        break;
       case "export-compare":
         exportCompare(target.getAttribute("data-format"));
         break;
@@ -1431,6 +1679,20 @@
     } else if (target.matches("[data-role='compare-star']")) {
       ui.compareOnlyStar = target.checked;
       applyCompareFilter();
+    } else if (target.matches("[data-picker-key]")) {
+      if (!ui.compareSelected) ui.compareSelected = {};
+      ui.compareSelected[target.getAttribute("data-picker-key")] = target.checked;
+      render();
+    } else if (target.matches("[data-picker-group]")) {
+      setCompareGroup(allGroups(store.getState().cars), target.getAttribute("data-picker-group"), target.checked);
+      render();
+    } else if (target.matches("[data-standard-field]")) {
+      var patch = {};
+      patch[target.getAttribute("data-standard-field")] = target.value;
+      if (!store.setStandard(target.getAttribute("data-standard-rule"), patch)) {
+        toast("阈值与容差需为不小于 0 的数字", "warn");
+        render();
+      }
     }
   }
 

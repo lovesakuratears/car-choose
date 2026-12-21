@@ -25,32 +25,7 @@
     "远航", "合创", "创维", "东南", "海马", "汉龙", "斯威", "宝沃", "观致",
   ];
 
-  var ADAS_CHIPS = [
-    { re: /8650/i, tops: 200, name: "高通骁龙 8650" },
-    { re: /8620/i, tops: 100, name: "高通骁龙 8620" },
-    { re: /8797/i, tops: 300, name: "高通骁龙 8797" },
-    { re: /j6p|征程\s*6p/i, tops: 560, name: "地平线征程 6P" },
-    { re: /j6m|征程\s*6m/i, tops: 128, name: "地平线征程 6M" },
-    { re: /j5|征程\s*5/i, tops: 128, name: "地平线征程 5" },
-    { re: /j3|征程\s*3/i, tops: 40, name: "地平线征程 J3" },
-    { re: /orin[-\s]?x/i, tops: 254, name: "英伟达 Orin-X" },
-    { re: /orin[-\s]?n/i, tops: 84, name: "英伟达 Orin-N" },
-    { re: /mdc\s*810/i, tops: 400, name: "华为 MDC 810" },
-    { re: /mdc\s*610/i, tops: 200, name: "华为 MDC 610" },
-    { re: /a1000/i, tops: 58, name: "黑芝麻 A1000" },
-    { re: /eyeq\s*5/i, tops: 24, name: "Mobileye EyeQ5" },
-    { re: /fsd/i, tops: 144, name: "特斯拉 FSD" },
-  ];
-
-  var COCKPIT_CHIPS = [
-    { re: /8295/, pass: true, years: "5 年以上", name: "高通骁龙 8295/8295P" },
-    { re: /8195/, pass: true, years: "5 年左右", name: "高通骁龙 8195" },
-    { re: /龍鹰\s*6e|龙鹰\s*6e/i, pass: true, years: "5 年左右", name: "龍鹰 6E" },
-    { re: /rk3588/i, pass: true, years: "约 4 年", name: "瑞芯微 RK3588" },
-    { re: /8155/, pass: false, years: "3–4 年", name: "高通骁龙 8155/8155P" },
-    { re: /820a/i, pass: false, years: "3 年左右", name: "高通 820A" },
-    { re: /6125|6155|665/, pass: false, years: "3 年左右", name: "入门座舱芯片" },
-  ];
+  /* 芯片型号与算力统一来自 data/chips.js（含官方来源、别名与双芯组合）。 */
 
   function clean(value) {
     if (value === null || value === undefined) return "";
@@ -80,6 +55,41 @@
 
   function round2(value) {
     return Math.round(value * 100) / 100;
+  }
+
+  /* 数值标准的生效边界：max 取「阈值 + 容差」，min 取「阈值 - 容差」（不低于 0）。 */
+  function numericLimit(ruleId, standards) {
+    var rule = CC.RULE_MAP && CC.RULE_MAP[ruleId];
+    var def = rule && rule.numeric;
+    if (!def) return null;
+    var current = standards && standards[ruleId];
+    var value = current && typeof current.value === "number" && !Number.isNaN(current.value) ? current.value : def.value;
+    var tolerance = current && typeof current.tolerance === "number" && !Number.isNaN(current.tolerance) ? current.tolerance : def.tolerance;
+    var limit = def.direction === "max" ? value + tolerance : Math.max(0, value - tolerance);
+    return {
+      direction: def.direction,
+      unit: def.unit,
+      target: def.target,
+      value: value,
+      tolerance: tolerance,
+      limit: round2(limit),
+      custom: value !== def.value || tolerance !== def.tolerance,
+    };
+  }
+
+  function standardSuffix(std) {
+    if (!std || !std.custom) return "";
+    return (
+      "，自定义 " +
+      (std.direction === "max" ? "≤" : "≥") +
+      std.limit +
+      std.unit +
+      "（阈值 " +
+      std.value +
+      " ± " +
+      std.tolerance +
+      "）"
+    );
   }
 
   function findParam(car, names) {
@@ -173,21 +183,36 @@
   }
 
   function chipTops(chipText) {
-    for (var i = 0; i < ADAS_CHIPS.length; i += 1) {
-      if (ADAS_CHIPS[i].re.test(chipText)) {
-        return ADAS_CHIPS[i];
-      }
-    }
-    return null;
+    var lib = CC.chips;
+    if (!lib) return null;
+    var hit = lib.find(chipText, "adas");
+    if (!hit) return null;
+    return { name: hit.label, tops: hit.tops, chip: hit.chip, count: hit.count };
   }
 
   function cockpitChip(chipText) {
-    for (var i = 0; i < COCKPIT_CHIPS.length; i += 1) {
-      if (COCKPIT_CHIPS[i].re.test(chipText)) {
-        return COCKPIT_CHIPS[i];
-      }
-    }
-    return null;
+    var lib = CC.chips;
+    if (!lib) return null;
+    var hit = lib.find(chipText, "cockpit");
+    if (!hit || !hit.chip) return null;
+    return {
+      pass: Boolean(hit.chip.yearsPass),
+      years: hit.chip.years || "",
+      basis: hit.chip.androidYearsBasis || "",
+      estimated: Boolean(hit.chip.androidYearsBasis),
+      name: hit.chip.name,
+    };
+  }
+
+  /* 「芯片总算力」显式值：支持 508 TOPS、2×254 TOPS、200 三种写法 */
+  function explicitTops(value) {
+    var text = clean(value);
+    if (!text) return null;
+    var multi = text.match(/(\d+)\s*[×x*]\s*(\d+(?:\.\d+)?)\s*(?:tops|tofs)/i);
+    if (multi) return parseFloat(multi[1]) * parseFloat(multi[2]);
+    var match = text.match(/(\d+(?:\.\d+)?)\s*(?:tops|tofs)/i);
+    if (match) return parseFloat(match[1]);
+    return parseNumber(text);
   }
 
   function result(status, note, optionalPrice) {
@@ -199,28 +224,34 @@
   }
 
   var EVALUATORS = {
-    landing: function (car) {
+    landing: function (car, standards) {
       var info = landingInfo(car);
       if (info.value === null) {
         return result("unknown", "未标注价格，无法估算落地价");
       }
+      var std = numericLimit("landing", standards);
       var note = "落地约 " + info.value.toFixed(2) + " 万（" + info.source + " " + info.dealer.toFixed(2) + " 万）";
-      if (info.value <= 15) {
-        if (info.value >= 14.5) note += "，贴预算上限";
-        return result("pass", note);
+      if (info.value <= std.limit) {
+        if (info.value >= 14.5 && !std.custom) note += "，贴预算上限";
+        return result("pass", note + standardSuffix(std));
       }
-      return result("fail", note);
+      return result("fail", note + standardSuffix(std));
     },
 
-    width: function (car) {
+    width: function (car, standards) {
       var width = getNumber(car, ["宽度(mm)", "车宽(mm)", "车宽"]);
       if (width === null) return result("unknown", "未标注车宽");
-      if (width <= 1920) {
+      var std = numericLimit("width", standards);
+      if (width <= std.limit) {
         var note = width + "mm";
-        if (width > 1900) note += "（超 1.9m 仅 " + (width - 1900) + "mm，按可接受）";
+        if (std.custom) {
+          note += "，自定义 ≤" + std.limit + "mm（阈值 " + std.value + " ± " + std.tolerance + "）";
+        } else if (width > 1900) {
+          note += "（超 1.9m 仅 " + (width - 1900) + "mm，按可接受）";
+        }
         return result("pass", note);
       }
-      return result("fail", width + "mm，超过 1920mm");
+      return result("fail", width + "mm，超过 " + std.limit + "mm" + standardSuffix(std));
     },
 
     compact: function (car) {
@@ -254,13 +285,14 @@
       return result("unknown", brand + "（未识别厂商，可手工校正）");
     },
 
-    v800: function (car) {
+    v800: function (car, standards) {
       var found = findParam(car, ["高压平台（V）", "高压平台(V)", "高压平台"]);
       if (!found) return result("unknown", "未标注高压平台");
+      var std = numericLimit("v800", standards);
       var voltage = parseNumber(found.value);
-      if (voltage !== null && voltage >= 800) return result("pass", voltage + "V");
-      if (found.value && norm(found.value).indexOf("800v") !== -1) return result("pass", found.value);
-      return result("fail", found.value || "400V");
+      if (voltage === null && norm(found.value).indexOf("800v") !== -1) voltage = 800;
+      if (voltage !== null && voltage >= std.limit) return result("pass", voltage + "V" + standardSuffix(std));
+      return result("fail", (found.value || "400V") + standardSuffix(std));
     },
 
     multilink: function (car) {
@@ -335,19 +367,16 @@
       return result("pass", found.value);
     },
 
-    tops: function (car) {
+    tops: function (car, standards) {
       var explicit = getValue(car, ["芯片总算力", "智驾算力", "总算力"]);
-      var explicitTops = null;
-      var explicitMatch = clean(explicit).match(/(\d+(?:\.\d+)?)\s*(?:tops|tofs)/i);
-      if (explicitMatch) {
-        explicitTops = parseFloat(explicitMatch[1]);
-      } else {
-        var bareNumber = parseNumber(explicit);
-        if (bareNumber !== null) explicitTops = bareNumber;
-      }
-      if (explicitTops !== null) {
-        if (explicitTops >= 200) return result("pass", "官方 " + explicitTops + " TOPS");
-        return result("fail", explicitTops + " TOPS，未达 200");
+      var explicitValue = explicitTops(explicit);
+      var std = numericLimit("tops", standards);
+      if (explicitValue !== null && explicitValue > 0) {
+        var label = /推算/.test(explicit) ? "参数标注" : "官方";
+        if (explicitValue >= std.limit) {
+          return result("pass", label + " " + explicitValue + " TOPS" + standardSuffix(std));
+        }
+        return result("fail", label + " " + explicitValue + " TOPS，未达 " + std.limit + standardSuffix(std));
       }
       var chip = getValue(car, ["辅助驾驶芯片", "智驾芯片"]);
       if (isBlank(chip) || norm(chip) === "无") {
@@ -357,21 +386,28 @@
       if (!mapped) {
         return result("unknown", chip + "（算力未标注）");
       }
-      if (mapped.tops >= 200) {
-        return result("pass", mapped.name + " → " + mapped.tops + " TOPS（推算）");
+      if (mapped.tops === null || mapped.tops === undefined) {
+        return result("unknown", mapped.name + "（官方未公开算力）");
       }
-      return result("fail", mapped.name + " → " + mapped.tops + " TOPS，未达 200");
+      if (mapped.tops >= std.limit) {
+        return result("pass", mapped.name + " → " + mapped.tops + " TOPS（推算）" + standardSuffix(std));
+      }
+      return result("fail", mapped.name + " → " + mapped.tops + " TOPS，未达 " + std.limit + standardSuffix(std));
     },
 
-    lidar: function (car) {
+    lidar: function (car, standards) {
       var found = findParam(car, ["激光雷达数量", "激光雷达个数"]);
       if (!found) return result("unknown", "未标注激光雷达");
+      var std = numericLimit("lidar", standards);
       var count = parseNumber(found.value);
-      if (count === null || count < 1) return result("fail", "无激光雷达");
+      if (count === null) return result("fail", "无激光雷达");
+      if (count < std.limit) {
+        return result("fail", count + " 个，少于标准 ≥" + std.limit + standardSuffix(std));
+      }
       var lines = getValue(car, ["激光雷达线数"]);
       var note = count + " 个";
       if (!isBlank(lines)) note += " / " + lines;
-      return result("pass", note);
+      return result("pass", note + standardSuffix(std));
     },
 
     cityNoa: function (car) {
@@ -399,11 +435,12 @@
       return result("fail", found.value);
     },
 
-    centerScreen: function (car) {
+    centerScreen: function (car, standards) {
       var size = getNumber(car, ["中控屏幕尺寸", "中控屏尺寸"]);
       if (size === null) return result("unknown", "未标注中控屏尺寸");
-      if (size >= 15) return result("pass", size + " 英寸");
-      return result("fail", size + " 英寸（<15）");
+      var std = numericLimit("centerScreen", standards);
+      if (size >= std.limit) return result("pass", size + " 英寸" + standardSuffix(std));
+      return result("fail", size + " 英寸（<" + std.limit + "）" + standardSuffix(std));
     },
 
     cockpitChip: function (car) {
@@ -421,8 +458,11 @@
       }
       var mapped = cockpitChip(found.value);
       if (!mapped) return result("unknown", found.value + "（未知芯片，需实测）");
-      if (mapped.pass) return result("pass", mapped.years);
-      return result("fail", mapped.years);
+      if (!mapped.years) return result("unknown", mapped.name + "（暂无流畅年限估算）");
+      var note = mapped.years + (mapped.estimated ? "（估算）" : "");
+      var evaluated = result(mapped.pass ? "pass" : "fail", note);
+      if (mapped.basis) evaluated.basis = mapped.basis;
+      return evaluated;
     },
 
     steeringHeat: function (car) {
@@ -444,12 +484,13 @@
       return result("fail", "无 HUD");
     },
 
-    wireless: function (car) {
+    wireless: function (car, standards) {
       var found = findParam(car, ["手机无线充电功率", "无线充电功率"]);
       if (!found) return result("unknown", "未标注无线充电");
+      var std = numericLimit("wireless", standards);
       var power = parseNumber(found.value);
-      if (power !== null && power >= 50) return result("pass", power + "W");
-      if (power !== null) return result("fail", power + "W（<50W）");
+      if (power !== null && power >= std.limit) return result("pass", power + "W" + standardSuffix(std));
+      if (power !== null) return result("fail", power + "W（<" + std.limit + "W）" + standardSuffix(std));
       return result("fail", "无无线充电");
     },
 
@@ -474,9 +515,10 @@
       return result("fail", found.value);
     },
 
-    speakers: function (car) {
+    speakers: function (car, standards) {
       var raw = getValue(car, ["扬声器数量", "喇叭数量"]);
       if (!raw) return result("unknown", "未标注扬声器数量");
+      var std = numericLimit("speakers", standards);
       var counts = [];
       var re = /(\d+)\s*喇叭/g;
       var match;
@@ -492,13 +534,13 @@
       var max = Math.max.apply(null, counts);
       var priceMatch = raw.match(/[(（]\s*(\d+)\s*元\s*[)）]/) || raw.match(/(\d+)\s*元/);
       var price = priceMatch ? parseInt(priceMatch[1], 10) : null;
-      if (max >= 8) {
-        if (base < 8 && price) {
-          return result("pass", "标配 " + base + " 喇叭，选装 " + max + " 喇叭 +" + price + " 元", price);
+      if (max >= std.limit) {
+        if (base < std.limit && price) {
+          return result("pass", "标配 " + base + " 喇叭，选装 " + max + " 喇叭 +" + price + " 元" + standardSuffix(std), price);
         }
-        return result("pass", "标配 " + max + " 喇叭");
+        return result("pass", "标配 " + max + " 喇叭" + standardSuffix(std));
       }
-      return result("fail", raw);
+      return result("fail", raw + standardSuffix(std));
     },
 
     heatPump: function (car) {
@@ -673,10 +715,10 @@
     return { text: text || "未标注", missing: missing };
   }
 
-  function evaluateCar(car) {
+  function evaluateCar(car, standards) {
     var overrides = (car && car.overrides) || {};
     return RULES.map(function (rule) {
-      var auto = EVALUATORS[rule.id](car);
+      var auto = EVALUATORS[rule.id](car, standards);
       var override = overrides[rule.id];
       var status = auto.status;
       var note = auto.note;
@@ -700,6 +742,7 @@
         scored: rule.scored,
         status: status,
         note: note || "",
+        basis: manual ? "" : auto.basis || "",
         optionalPrice: optionalPrice,
         manual: manual,
       };
@@ -712,7 +755,7 @@
     });
   }
 
-  function computeRanking(cars, focus) {
+  function computeRanking(cars, focus, standards) {
     var active = activeRules(focus);
     var activeIds = {};
     active.forEach(function (rule) {
@@ -720,7 +763,7 @@
     });
 
     var rows = (cars || []).map(function (car) {
-      var evaluated = evaluateCar(car);
+      var evaluated = evaluateCar(car, standards);
       var pass = 0;
       var fail = 0;
       var skipped = 0;
@@ -731,7 +774,7 @@
           pass += 1;
         } else if (item.status === "fail" || item.status === "unknown") {
           fail += 1;
-          unmet.push({ id: item.id, label: item.label, note: item.note, status: item.status });
+          unmet.push({ id: item.id, label: item.label, note: item.note, basis: item.basis || "", status: item.status });
         } else {
           skipped += 1;
         }
@@ -772,9 +815,9 @@
     return { rows: rows, total: active.length, activeRules: active };
   }
 
-  function scoreMap(cars, focus) {
+  function scoreMap(cars, focus, standards) {
     var map = {};
-    computeRanking(cars, focus).rows.forEach(function (row) {
+    computeRanking(cars, focus, standards).rows.forEach(function (row) {
       map[row.car.id] = { score: row.score, total: row.total, rank: row.rank };
     });
     return map;
@@ -792,6 +835,8 @@
     landingPrice: landingPrice,
     chipTops: chipTops,
     cockpitChip: cockpitChip,
+    numericLimit: numericLimit,
+    standardSuffix: standardSuffix,
     evaluateCar: evaluateCar,
     infoValue: infoValue,
     activeRules: activeRules,
