@@ -8,7 +8,7 @@
   var store = CC.store.create();
   var els = {};
   var ui = {
-    route: "import",
+    route: "score",
     mode: "auto",
     parseInput: "",
     parseError: "",
@@ -42,6 +42,7 @@
   function statusText(status) {
     if (status === "pass") return "满足";
     if (status === "fail") return "不满足";
+    if (status === "unknown") return "未标注";
     if (status === "skip") return "不计分";
     return "自动";
   }
@@ -49,6 +50,7 @@
   function statusMark(status) {
     if (status === "pass") return "✓";
     if (status === "fail") return "✗";
+    if (status === "unknown") return "?";
     return "—";
   }
 
@@ -127,7 +129,7 @@
   function currentRoute() {
     var hash = (global.location.hash || "").replace(/^#\/?/, "").split("?")[0];
     if (hash === "compare" || hash === "score" || hash === "import") return hash;
-    return "import";
+    return "score";
   }
 
   function navigate(route) {
@@ -315,7 +317,7 @@
       '">' + esc(ui.parseInput) + "</textarea></div>" +
       '<div class="paste-tools"><span class="hint">支持 Tab 分隔的多车对比表、多空格分隔、单车主「参数名：值」清单；未识别参数会保留不丢。</span>' +
       '<div class="paste-tools__right">' +
-      '<button class="btn" type="button" data-action="fill-sample">填入示例</button>' +
+      '<button class="btn" type="button" data-action="fill-sample">填入格式样例</button>' +
       '<button class="btn" type="button" data-action="clear-paste">清空</button>' +
       '<button class="btn btn--primary" type="button" data-action="parse-paste">解析内容</button>' +
       "</div></div>";
@@ -335,12 +337,12 @@
 
     html +=
       '<section class="card" style="margin-top:18px"><div class="sample-card"><div class="sample-card__text">' +
-      "<strong>没有现成数据？先载入 6 台示例车</strong>" +
-      "<p>来自 <code>选车对比.xlsx</code> 的 6 台车与 270 项参数，可直接体验全部参数、33 项评分排名与导出；同名车型再次载入会按更新处理。</p>" +
+      "<strong>已内置 6 台车 · 270 项参数 · 33 项评分</strong>" +
+      "<p>首次打开即按 <code>选车对比.xlsx</code> 载入银河E5、AION i60、零跑B10、MG 4X、启源Q05、零跑A10 的完整参数、关注项与评分。清空后可随时恢复初始数据；恢复会重置关注项和手工校正，代理设置保留。</p>" +
       "</div><div class=\"sample-card__actions\">" +
-      '<button class="btn btn--dark" type="button" data-action="load-sample">载入示例数据</button>' +
-      '<a class="btn" href="#/compare">查看对比</a>' +
-      (state.cars.length ? '<button class="btn btn--danger" type="button" data-action="clear-cars">清空车型</button>' : "") +
+      '<button class="btn btn--dark" type="button" data-action="restore-initial">恢复初始数据</button>' +
+      '<a class="btn" href="#/score">查看评分</a>' +
+      (state.cars.length ? '<button class="btn btn--danger" type="button" data-action="clear-cars">清空数据</button>' : "") +
       "</div></div></section>";
 
     els.view.innerHTML = html;
@@ -460,9 +462,9 @@
     if (!cars.length) {
       els.view.innerHTML =
         head +
-        '<div class="empty-state"><div class="empty-state__icon">◫</div><h2>还没有车型</h2>' +
-        "<p>先载入 6 台示例车，或到「输入解析」粘贴汽车之家参数。车型只是本机数据，随时可以删除。</p>" +
-        '<div class="empty-actions"><button class="btn btn--dark" type="button" data-action="load-sample">载入示例数据</button>' +
+        '<div class="empty-state"><div class="empty-state__icon">◫</div><h2>车型库为空</h2>' +
+        "<p>当前没有车型。可恢复 6 台内置车型，或到「输入解析」粘贴汽车之家参数。车型只是本机数据，随时可以删除。</p>" +
+        '<div class="empty-actions"><button class="btn btn--dark" type="button" data-action="restore-initial">恢复初始数据</button>' +
         '<a class="btn" href="#/import">去输入解析</a></div></div>';
       return;
     }
@@ -586,28 +588,29 @@
       '<button class="btn" type="button" data-action="focus-reset">恢复默认</button></div>' +
       '<div class="focus-list">';
 
-    CC.RULE_GROUPS.forEach(function (groupName) {
-      var rules = CC.RULES.filter(function (rule) {
-        return rule.group === groupName;
+    (CC.FOCUS_GROUPS || CC.RULE_GROUPS).forEach(function (groupName) {
+      var rows = (CC.FOCUS_ROWS || []).filter(function (row) {
+        return row.group === groupName;
       });
-      if (!rules.length) return;
-      var enabled = rules.filter(function (rule) {
-        return state.focus[rule.id] !== false;
+      if (!rows.length) return;
+      var enabled = rows.filter(function (row) {
+        return state.focus[row.id] !== false;
       }).length;
       html +=
-        '<div class="focus-group"><div class="focus-group__title"><span>' + esc(groupName) + "</span><span>" + enabled + "/" + rules.length + "</span></div>";
-      rules.forEach(function (rule) {
-        var checked = state.focus[rule.id] !== false;
+        '<div class="focus-group"><div class="focus-group__title"><span>' + esc(groupName) + "</span><span>" + enabled + "/" + rows.length + "</span></div>";
+      rows.forEach(function (row) {
+        var checked = state.focus[row.id] !== false;
+        var tag = row.type === "scored" ? "计分" : row.type === "info" ? "信息" : row.type === "marker" ? "标记" : "灰显";
         html +=
-          '<label class="focus-item" title="' + esc(rule.desc) + '"><input type="checkbox" data-focus-id="' + rule.id + '"' + (checked ? " checked" : "") + ">" +
-          '<span class="focus-item__label">' + esc(rule.label) + "</span>" +
-          '<span class="focus-item__tag' + (rule.scored ? " is-scored" : "") + '">' + (rule.scored ? "计分" : "标记") + "</span></label>";
+          '<label class="focus-item" title="' + esc(row.desc) + '"><input type="checkbox" data-focus-id="' + row.id + '"' + (checked ? " checked" : "") + ">" +
+          '<span class="focus-item__label">' + esc(row.label) + "</span>" +
+          '<span class="focus-item__tag' + (row.type === "scored" ? " is-scored" : "") + '">' + tag + "</span></label>";
       });
       html += "</div>";
     });
 
     html +=
-      '</div><div class="focus-note">取消勾选后，该项不显示也不计分，满分分母随计分项数量变化。手工校正优先于自动判定。</div></aside>';
+      '</div><div class="focus-note">取消勾选后，该项不显示也不计分；满分分母只统计勾选的计分项。信息行与「不计分」标记不参与得分。手工校正优先于自动判定。</div></aside>';
     return html;
   }
 
@@ -618,7 +621,7 @@
     var head = pageHead(
       "关注评分",
       "关注项评分与排名",
-      "只显示你关注的项；每满足 1 项记 1 分，默认满分 33 分，同分按落地价从低到高。",
+      "只显示你关注的项；分组、字段顺序与 选车对比.xlsx「我的关注」一致，默认满分 33 分，同分按落地价从低到高。",
       '<button class="btn" type="button" data-action="export-score" data-format="csv">导出 CSV</button>' +
         '<button class="btn" type="button" data-action="export-score" data-format="xls">导出 Excel</button>' +
         '<a class="btn btn--primary" href="#/import">+ 添加车型</a>'
@@ -628,27 +631,22 @@
       els.view.innerHTML =
         head +
         '<div class="empty-state"><div class="empty-state__icon">◎</div><h2>还没有可评分的车型</h2>' +
-        "<p>先载入示例数据，或从「输入解析」添加车型；评分页与全部参数页共用同一份车型集合。</p>" +
-        '<div class="empty-actions"><button class="btn btn--dark" type="button" data-action="load-sample">载入示例数据</button>' +
+        "<p>可恢复 6 台内置车型，或从「输入解析」添加车型；评分页与全部参数页共用同一份车型集合。</p>" +
+        '<div class="empty-actions"><button class="btn btn--dark" type="button" data-action="restore-initial">恢复初始数据</button>' +
         '<a class="btn" href="#/import">去输入解析</a></div></div>';
       return;
     }
 
     var result = CC.scoring.computeRanking(cars, state.focus);
     var best = result.rows[0];
-    var average = result.rows.length
-      ? (result.rows.reduce(function (sum, row) {
-          return sum + row.score;
-        }, 0) / result.rows.length).toFixed(1)
-      : "—";
 
     var html = head + '<div class="score-layout">' + renderFocusPanel(state) + '<div class="score-main">';
     html +=
       '<div class="score-summary">' +
       '<div class="stat-card"><span>车型</span><strong>' + cars.length + " <small>台</small></strong></div>" +
+      '<div class="stat-card"><span>关注项</span><strong>' + counts.enabled + " <small>/ " + counts.total + "</small></strong></div>" +
       '<div class="stat-card"><span>计分项</span><strong>' + result.total + " <small>/ 33 默认</small></strong></div>" +
       '<div class="stat-card"><span>最高分</span><strong>' + (best ? best.score : "—") + " <small>/ " + result.total + "</small></strong></div>" +
-      '<div class="stat-card"><span>平均分</span><strong>' + average + " <small>/ " + result.total + "</small></strong></div>" +
       "</div>";
 
     if (!result.total) {
@@ -658,7 +656,7 @@
     }
 
     html += '<section class="ranking-card"><div class="card__head card__head--pad"><div>' +
-      '<h2 class="card__title">排名</h2><p class="card__sub">得分 = 关注且满足的计分项数量；未满足项与选装加价单独标出。</p>' +
+      '<h2 class="card__title">排名</h2><p class="card__sub">得分 = 关注且满足的计分项数量；未满足项与选装加价单独标出，黄底表示未标注、按 0 分计。</p>' +
       '</div><span class="badge badge--primary">' + result.rows.length + " 台参与排名</span></div>";
 
     html +=
@@ -691,12 +689,13 @@
         (optional.length > 2 ? '<span class="chip">+' + (optional.length - 2) + " 项选装</span>" : "") +
         "</div></td>" +
         '<td><div class="score-cell"><div class="score-cell__num">' + row.score + "<span>/ " + row.total + '</span></div><div class="score-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
-        '<div class="hint">' + (row.total ? (row.fail ? "未满足 " + row.fail + " 项" : "全部满足") : "未选择计分项") + "</div></div></td>" +
+        '<div class="hint">' + (row.total ? (row.fail ? "未达标 " + row.fail + " 项" : "全部满足") : "未选择计分项") + "</div></div></td>" +
         '<td><div class="chip-list">' +
         (shown.length
           ? shown
               .map(function (item) {
-                return '<span class="chip chip--fail" title="' + esc(item.note) + '">' + esc(item.label) + "</span>";
+                var chipClass = item.status === "unknown" ? "chip chip--unknown" : "chip chip--fail";
+                return '<span class="' + chipClass + '" title="' + esc(item.note) + '">' + esc(item.label) + "</span>";
               })
               .join("")
           : '<span class="badge badge--pass">全部满足</span>') +
@@ -707,105 +706,187 @@
     });
     html += "</tbody></table></section>";
 
-    html += renderMatrix(result, state);
+    html += renderFocusTable(result, state);
     html += "</div></div>";
     els.view.innerHTML = html;
   }
 
-  function renderMatrix(result, state) {
-    var rules = CC.RULES.filter(function (rule) {
-      return state.focus[rule.id] !== false;
-    });
-    var html =
-      '<section class="matrix-card"><div class="card__head card__head--pad"><div>' +
-      '<h2 class="card__title">评分明细</h2>' +
-      '<p class="card__sub">只显示关注项。点击单元格循环切换「自动 → 满足 → 不满足 → 不计分」，手工结果优先并本地保存。</p>' +
-      '</div><span class="badge">' + rules.length + " 项关注</span></div>";
+  function stripMarks(text) {
+    return String(text || "").replace(/[✓✗?]/g, "").replace(/\s{2,}/g, " ").trim();
+  }
 
-    if (!rules.length) {
-      html +=
-        '<div class="callout callout--warn" style="margin:0 18px 18px"><div class="callout__icon">!</div><div class="callout__body">' +
-        '<div class="callout__title">关注项已全部关闭</div><p>勾选左侧关注项后，这里会显示评分明细。</p></div></div></div>';
-      return html;
+  function focusCellText(car, row, item) {
+    if (row.type === "info") {
+      var info = CC.scoring.infoValue(car, row);
+      var stored = car.focusCells && car.focusCells[row.id];
+      var text = stored || info.text;
+      var missing = /未标注|未公布|无法判断|待查|暂无/.test(text) || (!stored && info.missing);
+      return { text: text || "未标注", missing: missing };
+    }
+    var cached = car.focusCells && car.focusCells[row.id];
+    var note = item && item.note ? item.note : "";
+    if (item && item.manual) {
+      return { text: note || stripMarks(cached) || "—", missing: false };
+    }
+    return { text: stripMarks(cached) || note || "—", missing: false };
+  }
+
+  function renderFocusCell(car, row, item) {
+    if (row.type === "info") {
+      var info = focusCellText(car, row, item);
+      var infoTitle = carLabel(car) + " · " + row.label + "：" + info.text + (info.missing ? "（未标注）" : "");
+      return '<div class="cell-info' + (info.missing ? " is-unknown" : "") + '" title="' + esc(infoTitle) + '">' + esc(info.text) + "</div>";
     }
 
-    html += '<div class="matrix-wrap"><table class="matrix"><thead><tr><th class="rule-col">判定项</th>';
-    result.rows.forEach(function (row) {
-      html +=
-        "<th>" + esc(row.car.name) + '<div class="hint">' + row.score + "/" + row.total + " · 第 " + row.rank + " 名</div></th>";
-    });
-    html += "</tr></thead><tbody>";
+    var status = item ? item.status : "skip";
+    var cls = "cell-status";
+    var mark = "—";
+    if (row.type === "marker") {
+      cls += status === "pass" ? " is-marker" : " is-skip";
+      mark = status === "pass" ? "◆" : "—";
+    } else if (row.type === "skip") {
+      cls += " is-skip";
+    } else if (status === "pass") {
+      cls += " is-pass";
+      mark = "✓";
+    } else if (status === "fail") {
+      cls += " is-fail";
+      mark = "✗";
+    } else if (status === "unknown") {
+      cls += " is-unknown";
+      mark = "?";
+    } else {
+      cls += " is-skip";
+    }
 
-    var rowsByCar = {};
+    var content = focusCellText(car, row, item);
+    var shownText = content.text === "是" || content.text === "否" ? "" : content.text;
+    var title =
+      carLabel(car) + " · " + row.label + "：" + statusText(status) +
+      (content.text ? " · " + content.text : "") +
+      (item && item.optionalPrice ? " · 选装 +" + item.optionalPrice + " 元" : "");
+    var inner =
+      '<span class="cell-status__main">' + mark +
+      (item && item.manual ? '<span class="manual-dot">手工</span>' : "") +
+      "</span>" +
+      (shownText && shownText !== "—" ? '<span class="cell-status__note">' + esc(shownText) + "</span>" : "") +
+      (item && item.optionalPrice ? '<span class="optional-price">选装 +' + item.optionalPrice + " 元</span>" : "");
+
+    if (row.type !== "scored") {
+      return '<div class="' + cls + '" title="' + esc(title) + '">' + inner + "</div>";
+    }
+    return (
+      '<button class="' + cls + '" type="button" data-action="cycle-rule" data-car="' + esc(car.id) + '" data-rule="' + row.id + '" title="' + esc(title + "（点击切换）") + '" aria-label="' + esc(title + "，点击切换") + '">' + inner + "</button>"
+    );
+  }
+
+  function renderFocusTable(result, state) {
+    var focusRows = (CC.FOCUS_ROWS || []).filter(function (row) {
+      return state.focus[row.id] !== false;
+    });
+    var cars = state.cars;
+    var byCar = {};
     result.rows.forEach(function (row) {
       var map = {};
       row.rows.forEach(function (item) {
         map[item.id] = item;
       });
-      rowsByCar[row.car.id] = map;
+      byCar[row.car.id] = { result: row, items: map };
     });
 
-    rules.forEach(function (rule) {
+    var html =
+      '<section class="matrix-card"><div class="card__head card__head--pad"><div>' +
+      '<h2 class="card__title">我的关注总表</h2>' +
+      '<p class="card__sub">车型顺序、字段顺序与分组均对齐 <code>选车对比.xlsx</code>「我的关注」；点击计分单元格循环切换「自动 → 满足 → 不满足 → 未标注 → 不计分」。</p>' +
+      '</div><span class="badge">' + focusRows.length + " 项关注 · " + result.total + " 项计分</span></div>";
+
+    if (!focusRows.length) {
       html +=
-        '<tr><th class="rule-col"><div class="rule-cell__label">' + esc(rule.label) + "</div>" +
-        '<div class="rule-cell__meta"><span class="group-tag">' + esc(rule.group) + "</span>" +
-        (rule.scored ? "" : '<span class="group-tag">不计分</span>') +
-        '<button class="rule-desc-btn" type="button" data-action="show-rule-desc" data-rule="' + rule.id + '" title="查看口径说明">?</button></div></th>';
+        '<div class="callout callout--warn" style="margin:0 18px 18px"><div class="callout__icon">!</div><div class="callout__body">' +
+        '<div class="callout__title">关注项已全部关闭</div><p>勾选左侧关注项后，这里会显示与 Excel 一致的总表。</p></div></div></div>';
+      return html;
+    }
 
-      result.rows.forEach(function (row) {
-        var item = rowsByCar[row.car.id][rule.id];
-        html += "<td>" + renderMatrixCell(rule, item, row.car) + "</td>";
-      });
-      html += "</tr>";
+    html += '<div class="matrix-wrap"><table class="matrix focus-table"><thead><tr><th class="rule-col">参数项</th>';
+    cars.forEach(function (car) {
+      var entry = byCar[car.id];
+      html +=
+        "<th>" + esc(car.name) + '<div class="hint">' + (entry ? entry.result.score + "/" + entry.result.total + " · 第 " + entry.result.rank + " 名" : "") + "</div></th>";
     });
+    html += "</tr></thead><tbody>";
+
+    function summaryRow(label, cells) {
+      return (
+        '<tr class="matrix-top"><th class="rule-col">' + esc(label) + "</th>" +
+        cells.map(function (cell) { return "<td>" + cell + "</td>"; }).join("") +
+        "</tr>"
+      );
+    }
+
+    html += summaryRow(
+      "总分（满分 " + result.total + "）",
+      cars.map(function (car) { return "<strong>" + (byCar[car.id] ? byCar[car.id].result.score : "—") + "</strong>"; })
+    );
+    html += summaryRow(
+      "排名",
+      cars.map(function (car) { return byCar[car.id] ? String(byCar[car.id].result.rank) : "—"; })
+    );
+    html += summaryRow(
+      "未满足项数",
+      cars.map(function (car) { return byCar[car.id] ? String(byCar[car.id].result.fail) : "—"; })
+    );
+
+    (CC.FOCUS_GROUPS || CC.RULE_GROUPS).forEach(function (groupName) {
+      var rows = focusRows.filter(function (row) {
+        return row.group === groupName;
+      });
+      if (!rows.length) return;
+      html += '<tr class="matrix-group"><th class="rule-col" colspan="' + (cars.length + 1) + '">' + esc(groupName) + "</th></tr>";
+      rows.forEach(function (row) {
+        html +=
+          '<tr><th class="rule-col"><div class="rule-cell__label">' + esc(row.label) + "</div>" +
+          '<div class="rule-cell__meta">' +
+          (row.type === "info" ? '<span class="group-tag">信息</span>' : row.type === "scored" ? '<span class="group-tag is-scored-tag">计分</span>' : row.type === "marker" ? '<span class="group-tag">单独标记</span>' : '<span class="group-tag">不计分</span>') +
+          '<button class="rule-desc-btn" type="button" data-action="show-rule-desc" data-rule="' + row.id + '" title="查看口径说明">?</button></div></th>';
+        cars.forEach(function (car) {
+          var entry = byCar[car.id];
+          var item = row.type === "info" ? null : entry && entry.items[row.id];
+          html += "<td>" + renderFocusCell(car, row, item) + "</td>";
+        });
+        html += "</tr>";
+      });
+    });
+
+    function summaryText(car, entry) {
+      if (!entry) return "—";
+      var overrides = car.overrides || {};
+      if (!Object.keys(overrides).length && result.total === 33 && car.focusCells && car.focusCells["summary-unmet"]) {
+        return car.focusCells["summary-unmet"] || "无";
+      }
+      if (!entry.result.unmet.length) return "无";
+      return entry.result.unmet
+        .map(function (item) {
+          return item.label + (item.status === "unknown" ? "（未标注）" : "");
+        })
+        .join("、");
+    }
+
+    html += '<tr class="matrix-summary"><th class="rule-col">未满足 / 缺失项</th>' +
+      cars.map(function (car) { return "<td>" + esc(summaryText(car, byCar[car.id])) + "</td>"; }).join("") + "</tr>";
+    html += '<tr class="matrix-summary"><th class="rule-col">备注</th>' +
+      cars.map(function (car) { return "<td>" + esc(car.remark || "—") + "</td>"; }).join("") + "</tr>";
+    html += '<tr class="matrix-summary"><th class="rule-col">数据来源</th>' +
+      cars.map(function (car) { return "<td>" + esc(car.source || "—") + "</td>"; }).join("") + "</tr>";
 
     html +=
       "</tbody></table></div>" +
-      '<div class="matrix-legend"><span class="legend-item"><span class="legend-dot pass"></span>✓ 满足</span>' +
-      '<span class="legend-item"><span class="legend-dot fail"></span>✗ 不满足</span>' +
-      '<span class="legend-item"><span class="legend-dot skip"></span>— 不计分 / 无数据</span>' +
-      '<span class="legend-item"><span class="legend-dot marker"></span>◆ 单独标记（宁德时代，不计分）</span>' +
-      '<span class="legend-item">手工校正会标「手工」，再次点击可回到自动</span></div></section>';
+      '<div class="matrix-legend"><span class="legend-item"><span class="legend-dot pass"></span>✓ 满足（绿）</span>' +
+      '<span class="legend-item"><span class="legend-dot fail"></span>✗ 不满足（红）</span>' +
+      '<span class="legend-item"><span class="legend-dot unknown"></span>? 未标注（黄，按 0 分）</span>' +
+      '<span class="legend-item"><span class="legend-dot skip"></span>— 不计分（灰）</span>' +
+      '<span class="legend-item"><span class="legend-dot marker"></span>◆ 宁德时代标记（黄）</span>' +
+      '<span class="legend-item">信息行不参与计分；手工校正会标「手工」</span></div></section>';
     return html;
-  }
-
-  function renderMatrixCell(rule, item, car) {
-    if (!item) return "—";
-    var cls = "cell-status";
-    var mark = "—";
-    if (!rule.scored) {
-      if (rule.id === "catl" && item.status === "pass") {
-        cls += " is-marker";
-        mark = "◆";
-      } else {
-        cls += " is-skip";
-      }
-    } else if (item.status === "pass") {
-      cls += " is-pass";
-      mark = "✓";
-    } else if (item.status === "fail") {
-      cls += " is-fail";
-      mark = "✗";
-    } else {
-      cls += " is-skip";
-    }
-    var title =
-      carLabel(car) + " · " + rule.label + "：" + statusText(item.status) +
-      (item.note ? " · " + item.note : "") +
-      (item.optionalPrice ? " · 选装 +" + item.optionalPrice + " 元" : "");
-    var inner =
-      '<span class="cell-status__main">' + mark +
-      (item.manual ? '<span class="manual-dot">手工</span>' : "") +
-      "</span>" +
-      (item.note ? '<span class="cell-status__note">' + esc(item.note) + "</span>" : "") +
-      (item.optionalPrice ? '<span class="optional-price">选装 +' + item.optionalPrice + " 元</span>" : "");
-
-    if (!rule.scored) {
-      return '<div class="' + cls + '" title="' + esc(title) + '">' + inner + "</div>";
-    }
-    return (
-      '<button class="' + cls + '" type="button" data-action="cycle-rule" data-car="' + esc(car.id) + '" data-rule="' + rule.id + '" title="' + esc(title + "（点击切换）") + '" aria-label="' + esc(title + "，点击切换") + '">' + inner + "</button>"
-    );
   }
 
   /* ================= 手工校正 ================= */
@@ -845,6 +926,7 @@
         '<option value="auto"' + (status === "auto" ? " selected" : "") + ">自动</option>" +
         '<option value="pass"' + (status === "pass" ? " selected" : "") + ">满足</option>" +
         '<option value="fail"' + (status === "fail" ? " selected" : "") + ">不满足</option>" +
+        '<option value="unknown"' + (status === "unknown" ? " selected" : "") + ">未标注</option>" +
         '<option value="skip"' + (status === "skip" ? " selected" : "") + ">不计分</option></select></td>" +
         '<td><input class="input" data-role="ov-note" type="text" value="' + esc(override && override.note ? override.note : "") + '" placeholder="可选备注"' + (rule.scored ? "" : " disabled") + "></td>" +
         '<td><input class="input" data-role="ov-price" type="number" min="0" step="100" value="' + esc(override && override.optionalPrice ? override.optionalPrice : "") + '" placeholder="元"' + (rule.scored ? "" : " disabled") + "></td></tr>";
@@ -1080,10 +1162,19 @@
     });
   }
 
-  function handleLoadSample() {
-    var result = store.loadSample();
-    toast("示例数据已载入：新增 " + result.added + " 台，更新 " + result.updated + " 台", "success");
-    navigate("compare");
+  function handleRestoreInitial() {
+    askConfirm({
+      title: "恢复初始数据",
+      message: "会用 选车对比.xlsx 的 6 台车覆盖当前车型，关注项与手工校正一并重置，代理设置保留。建议先导出表格备份。",
+      confirmText: "恢复",
+    }).then(function (confirmed) {
+      if (!confirmed) return;
+      store.restoreInitial();
+      ui.parsed = null;
+      ui.parseError = "";
+      toast("已恢复初始数据：6 台车型、33 项计分口径", "success");
+      navigate("score");
+    });
   }
 
   function cycleRule(carId, ruleId) {
@@ -1094,7 +1185,8 @@
     if (!car) return;
     var override = car.overrides && car.overrides[ruleId];
     var current = override ? override.status : "auto";
-    var next = current === "auto" ? "pass" : current === "pass" ? "fail" : current === "fail" ? "skip" : "auto";
+    var sequence = ["auto", "pass", "fail", "unknown", "skip"];
+    var next = sequence[(sequence.indexOf(current) + 1) % sequence.length];
     store.setOverride(carId, ruleId, { status: next });
   }
 
@@ -1208,7 +1300,7 @@
         ui.parsed = null;
         ui.mode = "text";
         render();
-        toast("已填入示例参数文本，点击「解析内容」试试", "success");
+        toast("已填入参数格式样例，点击「解析内容」试试", "success");
         break;
       case "clear-paste":
         ui.parseInput = "";
@@ -1227,8 +1319,8 @@
       case "import-parsed":
         importParsed();
         break;
-      case "load-sample":
-        handleLoadSample();
+      case "restore-initial":
+        handleRestoreInitial();
         break;
       case "clear-cars":
         handleClearCars();
@@ -1331,9 +1423,9 @@
 
     if (!global.location.hash || !/^#\/(import|compare|score)/.test(global.location.hash)) {
       try {
-        global.history.replaceState(null, "", "#/import");
+        global.history.replaceState(null, "", "#/score");
       } catch (error) {
-        global.location.hash = "#/import";
+        global.location.hash = "#/score";
       }
     }
     ui.route = currentRoute();

@@ -14,7 +14,7 @@
     {
       id: "width",
       group: "基础信息",
-      label: "车宽 ≤1920mm",
+      label: "车宽 ≤1920mm（1.9m 左右，超 20mm 内可接受）",
       desc: "用户要 1.9m 左右且尽量小于，≤1920mm 视为可接受（仅超 1.9m 约 20mm），计 1 分。",
       scored: true,
     },
@@ -260,11 +260,142 @@
     return rule.scored;
   });
 
+  /* 与 选车对比.xlsx「我的关注」逐行对应：分组、顺序、信息行与计分行一致。 */
+  var FOCUS_LAYOUT = [
+    {
+      group: "基础信息",
+      rows: [
+        { info: { id: "brand", label: "厂商品牌", kind: "brand", desc: "汽车之家厂商字段。" } },
+        { info: { id: "level", label: "级别", kind: "level", desc: "汽车之家级别字段。" } },
+        { rule: "compact" },
+        { rule: "bev" },
+        { rule: "domestic" },
+        { info: { id: "guide", label: "指导价（万元）", kind: "guidePrice", desc: "厂商指导价。" } },
+        { info: { id: "dealer", label: "经销商参考价（万元）", kind: "dealerPrice", desc: "经销商参考价；没有时用指导价。" } },
+        { info: { id: "landing", label: "落地参考估算（万元）", kind: "landing", desc: "经销商价 + 购置税 + 保险 + 上牌杂费估算。" } },
+        { rule: "landing" },
+        { info: { id: "size", label: "车身尺寸 长×宽×高（mm）", kind: "size", desc: "长度×宽度×高度。" } },
+        { info: { id: "width", label: "车宽（mm）", kind: "width", desc: "车身宽度。" } },
+        { rule: "width" },
+      ],
+    },
+    {
+      group: "三电与续航",
+      rows: [
+        { info: { id: "range", label: "CLTC 纯电续航（km）", kind: "range", desc: "CLTC 纯电续航里程。" } },
+        { info: { id: "battery", label: "电池容量（kWh）", kind: "battery", desc: "电池能量。" } },
+        { info: { id: "cells", label: "电芯品牌", kind: "cells", desc: "电芯品牌。" } },
+        { rule: "catl" },
+        { rule: "v800" },
+        { info: { id: "chargeTime", label: "快充时间（30→80%）", kind: "chargeTime", desc: "快充时间，小时换算为分钟。" } },
+        { rule: "chargeRear" },
+      ],
+    },
+    {
+      group: "车身与空间",
+      rows: [
+        { info: { id: "wheelbase", label: "轴距（mm）", kind: "wheelbase", desc: "轴距。" } },
+        { info: { id: "trunk", label: "后备厢容积（L）", kind: "trunk", desc: "后备厢容积。" } },
+        { info: { id: "frunk", label: "前备厢容积（L）", kind: "frunkVolume", desc: "前备厢容积，无则显示「无」。" } },
+        { rule: "frunk" },
+        { rule: "multilink" },
+        { info: { id: "powerTailgate", label: "电动后备厢", kind: "powerTailgate", desc: "电动后备厢配置。" } },
+        { info: { id: "sensorTailgate", label: "感应后备厢", kind: "sensorTailgate", desc: "感应后备厢配置。" } },
+        { rule: "powerTailgate" },
+        { rule: "tpms" },
+        { rule: "frameless" },
+      ],
+    },
+    {
+      group: "智驾",
+      rows: [
+        { info: { id: "adas", label: "辅助驾驶系统", kind: "adasSystem", desc: "辅助驾驶系统名称。" } },
+        { info: { id: "roads", label: "辅助驾驶路段", kind: "adasRoads", desc: "辅助驾驶可用路段。" } },
+        { rule: "cityNoa" },
+        { rule: "adasChip" },
+        { rule: "tops" },
+        { rule: "lidar" },
+        { rule: "aeb" },
+        { rule: "aes" },
+      ],
+    },
+    {
+      group: "座舱车机",
+      rows: [
+        { info: { id: "cockpit", label: "车机系统", kind: "cockpitSystem", desc: "车机系统名称。" } },
+        { rule: "cockpitChip" },
+        { rule: "cockpitYears" },
+        { info: { id: "screen", label: "中控屏尺寸", kind: "centerScreen", desc: "中控屏尺寸。" } },
+        { rule: "centerScreen" },
+        { rule: "amap" },
+        { info: { id: "phoneLink", label: "手机互联 / 映射", kind: "phoneLink", desc: "CarPlay / CarLink / HiCar。" } },
+        { rule: "carplay" },
+        { info: { id: "wireless", label: "手机无线充电功率", kind: "wirelessPower", desc: "手机无线充电功率。" } },
+        { rule: "wireless" },
+      ],
+    },
+    {
+      group: "舒适配置",
+      rows: [
+        { rule: "acousticGlass" },
+        { rule: "mirrorHeat" },
+        { rule: "steeringHeat" },
+        { rule: "hud" },
+        { rule: "seatHeat" },
+        { rule: "seatVent" },
+        { rule: "seatMassage" },
+        { rule: "speakers" },
+        { rule: "heatPump" },
+        { rule: "rearVent" },
+      ],
+    },
+  ];
+
+  var FOCUS_ROWS = [];
+  FOCUS_LAYOUT.forEach(function (section) {
+    section.rows.forEach(function (entry) {
+      if (entry.rule) {
+        var rule = RULE_MAP[entry.rule];
+        FOCUS_ROWS.push({
+          id: rule.id,
+          type: rule.scored ? "scored" : rule.id === "catl" ? "marker" : "skip",
+          group: section.group,
+          label: rule.label,
+          desc: rule.desc,
+          scored: rule.scored,
+        });
+      } else {
+        var info = entry.info;
+        FOCUS_ROWS.push({
+          id: "info-" + info.id,
+          type: "info",
+          group: section.group,
+          label: info.label,
+          desc: info.desc || "信息项，不参与计分。",
+          scored: false,
+          kind: info.kind,
+        });
+      }
+    });
+  });
+
+  var FOCUS_ROW_MAP = {};
+  FOCUS_ROWS.forEach(function (row) {
+    FOCUS_ROW_MAP[row.id] = row;
+  });
+
+  var FOCUS_GROUPS = FOCUS_LAYOUT.map(function (section) {
+    return section.group;
+  });
+
   global.CC = global.CC || {};
   global.CC.RULES = RULES;
   global.CC.RULE_MAP = RULE_MAP;
   global.CC.SCORED_RULES = SCORED_RULES;
   global.CC.RULE_GROUPS = ["基础信息", "三电与续航", "车身与空间", "智驾", "座舱车机", "舒适配置"];
+  global.CC.FOCUS_ROWS = FOCUS_ROWS;
+  global.CC.FOCUS_ROW_MAP = FOCUS_ROW_MAP;
+  global.CC.FOCUS_GROUPS = FOCUS_GROUPS;
 })(typeof window !== "undefined" ? window : globalThis);
 
 if (typeof module !== "undefined" && module.exports) {
@@ -273,5 +404,8 @@ if (typeof module !== "undefined" && module.exports) {
     RULE_MAP: globalThis.CC.RULE_MAP,
     SCORED_RULES: globalThis.CC.SCORED_RULES,
     RULE_GROUPS: globalThis.CC.RULE_GROUPS,
+    FOCUS_ROWS: globalThis.CC.FOCUS_ROWS,
+    FOCUS_ROW_MAP: globalThis.CC.FOCUS_ROW_MAP,
+    FOCUS_GROUPS: globalThis.CC.FOCUS_GROUPS,
   };
 }

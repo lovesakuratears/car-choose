@@ -202,7 +202,7 @@
     landing: function (car) {
       var info = landingInfo(car);
       if (info.value === null) {
-        return result("fail", "缺少价格信息，无法估算落地价");
+        return result("unknown", "未标注价格，无法估算落地价");
       }
       var note = "落地约 " + info.value.toFixed(2) + " 万（" + info.source + " " + info.dealer.toFixed(2) + " 万）";
       if (info.value <= 15) {
@@ -214,7 +214,7 @@
 
     width: function (car) {
       var width = getNumber(car, ["宽度(mm)", "车宽(mm)", "车宽"]);
-      if (width === null) return result("fail", "未找到车宽参数");
+      if (width === null) return result("unknown", "未标注车宽");
       if (width <= 1920) {
         var note = width + "mm";
         if (width > 1900) note += "（超 1.9m 仅 " + (width - 1900) + "mm，按可接受）";
@@ -225,14 +225,14 @@
 
     compact: function (car) {
       var level = getValue(car, ["级别"]);
-      if (!level) return result("fail", "未找到级别");
+      if (!level) return result("unknown", "未标注级别");
       if (norm(level).indexOf("紧凑型suv") !== -1) return result("pass", level);
       return result("fail", level);
     },
 
     bev: function (car) {
       var energy = getValue(car, ["能源类型"]);
-      if (!energy) return result("fail", "未找到能源类型");
+      if (!energy) return result("unknown", "未标注能源类型");
       if (norm(energy).indexOf("纯电") !== -1) return result("pass", energy);
       return result("fail", energy);
     },
@@ -240,7 +240,7 @@
     domestic: function (car) {
       var brand = getValue(car, ["厂商"]) || car.brand || "";
       var text = norm(brand);
-      if (!text) return result("fail", "厂商未标注，需手工确认");
+      if (!text) return result("unknown", "未标注厂商，需手工确认");
       for (var i = 0; i < FOREIGN_BRANDS.length; i += 1) {
         if (text.indexOf(norm(FOREIGN_BRANDS[i])) !== -1) {
           return result("fail", brand + "（合资/进口）");
@@ -251,37 +251,39 @@
           return result("pass", brand);
         }
       }
-      return result("fail", brand + "（未识别，按不计分，可手工校正）");
+      return result("unknown", brand + "（未识别厂商，可手工校正）");
     },
 
     v800: function (car) {
       var found = findParam(car, ["高压平台（V）", "高压平台(V)", "高压平台"]);
-      if (found) {
-        var voltage = parseNumber(found.value);
-        if (voltage !== null && voltage >= 800) return result("pass", voltage + "V");
-        if (found.value && norm(found.value).indexOf("800v") !== -1) return result("pass", found.value);
-      }
-      return result("fail", found && found.value ? found.value : "400V / 未标注高压平台");
+      if (!found) return result("unknown", "未标注高压平台");
+      var voltage = parseNumber(found.value);
+      if (voltage !== null && voltage >= 800) return result("pass", voltage + "V");
+      if (found.value && norm(found.value).indexOf("800v") !== -1) return result("pass", found.value);
+      return result("fail", found.value || "400V");
     },
 
     multilink: function (car) {
-      var suspension = getValue(car, ["后悬架类型", "后悬架"]);
-      if (!suspension) return result("fail", "未找到后悬架类型");
-      if (suspension.indexOf("五连杆") !== -1) return result("pass", suspension);
-      return result("fail", suspension);
+      var found = findParam(car, ["后悬架类型", "后悬架"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注后悬架类型");
+      if (found.value.indexOf("五连杆") !== -1) return result("pass", found.value);
+      return result("fail", found.value);
     },
 
     frunk: function (car) {
-      var volume = getNumber(car, ["前备厢容积(L)", "前备厢容积", "前备箱容积"]);
+      var found = findParam(car, ["前备厢容积(L)", "前备厢容积", "前备箱容积"]);
+      if (!found) return result("unknown", "未标注前备厢");
+      var volume = parseNumber(found.value);
       if (volume !== null && volume > 0) return result("pass", volume + "L");
       return result("fail", "无前备厢");
     },
 
     powerTailgate: function (car) {
-      var electric = getValue(car, ["电动后备厢", "电动尾门"]);
-      var sensor = getValue(car, ["感应后备厢", "感应尾门"]);
-      var hasElectric = electric.indexOf("标配") !== -1;
-      var hasSensor = sensor.indexOf("标配") !== -1;
+      var electricFound = findParam(car, ["电动后备厢", "电动尾门"]);
+      var sensorFound = findParam(car, ["感应后备厢", "感应尾门"]);
+      if (!electricFound && !sensorFound) return result("unknown", "未标注尾门配置");
+      var hasElectric = electricFound && electricFound.value.indexOf("标配") !== -1;
+      var hasSensor = sensorFound && sensorFound.value.indexOf("标配") !== -1;
       if (hasElectric && hasSensor) return result("pass", "电动 + 感应");
       if (hasElectric) return result("fail", "仅电动，无感应");
       return result("fail", "无电动感应尾门");
@@ -293,7 +295,7 @@
       var values = [fast, slow].filter(function (item) {
         return !isBlank(item);
       });
-      if (!values.length) return result("fail", "接口位置未标注");
+      if (!values.length) return result("unknown", "未标注接口位置");
       var hasFront = values.some(function (item) {
         return norm(item).indexOf("前") !== -1;
       });
@@ -306,28 +308,31 @@
     },
 
     tpms: function (car) {
-      var tpms = getValue(car, ["胎压监测功能", "胎压监测"]);
-      if (!tpms) return result("fail", "未找到胎压监测");
-      if (tpms.indexOf("显示") !== -1) return result("pass", tpms);
-      return result("fail", tpms);
+      var found = findParam(car, ["胎压监测功能", "胎压监测"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注胎压监测");
+      if (found.value.indexOf("显示") !== -1) return result("pass", found.value);
+      return result("fail", found.value);
     },
 
     aeb: function (car) {
-      var aeb = getValue(car, ["主动刹车/主动安全系统", "主动刹车", "主动安全系统"]);
-      if (aeb.indexOf("标配") !== -1) return result("pass", "标配");
-      return result("fail", aeb || "未标配");
+      var found = findParam(car, ["主动刹车/主动安全系统", "主动刹车", "主动安全系统"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注主动刹车");
+      if (found.value.indexOf("标配") !== -1) return result("pass", "标配");
+      return result("fail", found.value);
     },
 
     aes: function (car) {
-      var aeb = getValue(car, ["主动刹车/主动安全系统", "主动刹车", "主动安全系统"]);
-      if (aeb.indexOf("标配") !== -1) return result("pass", "同主动刹车，标配");
-      return result("fail", aeb || "无主动刹车，按不达标");
+      var found = findParam(car, ["主动刹车/主动安全系统", "主动刹车", "主动安全系统"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注主动刹车，无法判定 AES");
+      if (found.value.indexOf("标配") !== -1) return result("pass", "同主动刹车，标配");
+      return result("fail", "无主动刹车，按不达标");
     },
 
     adasChip: function (car) {
-      var chip = getValue(car, ["辅助驾驶芯片", "智驾芯片"]);
-      if (isBlank(chip) || norm(chip) === "无") return result("fail", "无独立智驾芯片");
-      return result("pass", chip);
+      var found = findParam(car, ["辅助驾驶芯片", "智驾芯片"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注智驾芯片");
+      if (norm(found.value) === "无") return result("fail", "无独立智驾芯片");
+      return result("pass", found.value);
     },
 
     tops: function (car) {
@@ -346,11 +351,11 @@
       }
       var chip = getValue(car, ["辅助驾驶芯片", "智驾芯片"]);
       if (isBlank(chip) || norm(chip) === "无") {
-        return result("fail", "未标注智驾芯片与算力");
+        return result("unknown", "未标注智驾芯片与算力");
       }
       var mapped = chipTops(chip);
       if (!mapped) {
-        return result("fail", chip + "（算力未标注，按不达标）");
+        return result("unknown", chip + "（算力未标注）");
       }
       if (mapped.tops >= 200) {
         return result("pass", mapped.name + " → " + mapped.tops + " TOPS（推算）");
@@ -359,7 +364,9 @@
     },
 
     lidar: function (car) {
-      var count = getNumber(car, ["激光雷达数量", "激光雷达个数"]);
+      var found = findParam(car, ["激光雷达数量", "激光雷达个数"]);
+      if (!found) return result("unknown", "未标注激光雷达");
+      var count = parseNumber(found.value);
       if (count === null || count < 1) return result("fail", "无激光雷达");
       var lines = getValue(car, ["激光雷达线数"]);
       var note = count + " 个";
@@ -368,17 +375,17 @@
     },
 
     cityNoa: function (car) {
-      var roads = getValue(car, ["辅助驾驶路段"]);
-      if (!roads) return result("fail", "未标注辅助驾驶路段");
-      if (roads.indexOf("城市") !== -1) return result("pass", roads);
-      return result("fail", roads);
+      var found = findParam(car, ["辅助驾驶路段"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注辅助驾驶路段");
+      if (found.value.indexOf("城市") !== -1) return result("pass", found.value);
+      return result("fail", found.value);
     },
 
     acousticGlass: function (car) {
-      var glass = getValue(car, ["侧窗多层隔音玻璃", "隔音玻璃"]);
-      if (!glass || isBlank(glass)) return result("fail", "无隔音玻璃");
-      if (/前排|全车|双层/.test(glass)) return result("pass", glass);
-      return result("fail", glass);
+      var found = findParam(car, ["侧窗多层隔音玻璃", "隔音玻璃"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注隔音玻璃");
+      if (/前排|全车|双层/.test(found.value)) return result("pass", found.value);
+      return result("fail", found.value);
     },
 
     frameless: function () {
@@ -386,80 +393,90 @@
     },
 
     mirrorHeat: function (car) {
-      var mirror = getValue(car, ["外后视镜功能"]);
-      if (mirror.indexOf("后视镜加热") !== -1) return result("pass", "后视镜加热");
-      return result("fail", mirror || "无后视镜加热");
+      var found = findParam(car, ["外后视镜功能"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注外后视镜功能");
+      if (found.value.indexOf("后视镜加热") !== -1) return result("pass", "后视镜加热");
+      return result("fail", found.value);
     },
 
     centerScreen: function (car) {
       var size = getNumber(car, ["中控屏幕尺寸", "中控屏尺寸"]);
-      if (size === null) return result("fail", "未找到中控屏尺寸");
+      if (size === null) return result("unknown", "未标注中控屏尺寸");
       if (size >= 15) return result("pass", size + " 英寸");
       return result("fail", size + " 英寸（<15）");
     },
 
     cockpitChip: function (car) {
-      var chip = getValue(car, ["车机智能芯片", "座舱芯片", "车机芯片"]);
-      if (isBlank(chip) || /未公布|未标注|无/.test(chip)) return result("fail", "未公布座舱芯片");
-      return result("pass", chip);
+      var found = findParam(car, ["车机智能芯片", "座舱芯片", "车机芯片"]);
+      if (!found || isBlank(found.value) || /未公布|未标注|无/.test(found.value)) {
+        return result("unknown", "未公布座舱芯片");
+      }
+      return result("pass", found.value);
     },
 
     cockpitYears: function (car) {
-      var chip = getValue(car, ["车机智能芯片", "座舱芯片", "车机芯片"]);
-      if (isBlank(chip) || /未公布|未标注|无/.test(chip)) {
-        return result("fail", "无法判断（需实测）");
+      var found = findParam(car, ["车机智能芯片", "座舱芯片", "车机芯片"]);
+      if (!found || isBlank(found.value) || /未公布|未标注|无/.test(found.value)) {
+        return result("unknown", "未公布芯片，无法判断（需实测）");
       }
-      var mapped = cockpitChip(chip);
-      if (!mapped) return result("fail", chip + "（未知芯片，需实测）");
+      var mapped = cockpitChip(found.value);
+      if (!mapped) return result("unknown", found.value + "（未知芯片，需实测）");
       if (mapped.pass) return result("pass", mapped.years);
       return result("fail", mapped.years);
     },
 
     steeringHeat: function (car) {
-      var value = getValue(car, ["方向盘加热"]);
-      if (value.indexOf("标配") !== -1) return result("pass", "标配");
-      return result("fail", value || "无");
+      var found = findParam(car, ["方向盘加热"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注方向盘加热");
+      if (found.value.indexOf("标配") !== -1) return result("pass", "标配");
+      return result("fail", found.value);
     },
 
     hud: function (car) {
-      var ar = getValue(car, ["AR-HUD增强现实抬头显示", "AR-HUD"]);
-      var hud = getValue(car, ["HUD抬头数字显示", "HUD抬头显示"]);
-      if (ar.indexOf("标配") !== -1) {
+      var arFound = findParam(car, ["AR-HUD增强现实抬头显示", "AR-HUD"]);
+      var hudFound = findParam(car, ["HUD抬头数字显示", "HUD抬头显示"]);
+      if (!arFound && !hudFound) return result("unknown", "未标注 HUD");
+      if (arFound && arFound.value.indexOf("标配") !== -1) {
         var size = getValue(car, ["HUD抬头尺寸"]);
         return result("pass", "AR-HUD" + (!isBlank(size) ? " " + size : ""));
       }
-      if (hud.indexOf("标配") !== -1) return result("pass", "HUD 数字显示");
+      if (hudFound && hudFound.value.indexOf("标配") !== -1) return result("pass", "HUD 数字显示");
       return result("fail", "无 HUD");
     },
 
     wireless: function (car) {
-      var power = getNumber(car, ["手机无线充电功率", "无线充电功率"]);
+      var found = findParam(car, ["手机无线充电功率", "无线充电功率"]);
+      if (!found) return result("unknown", "未标注无线充电");
+      var power = parseNumber(found.value);
       if (power !== null && power >= 50) return result("pass", power + "W");
       if (power !== null) return result("fail", power + "W（<50W）");
       return result("fail", "无无线充电");
     },
 
     seatHeat: function (car) {
-      var seats = getValue(car, ["前排座椅功能"]);
-      if (seats.indexOf("加热") !== -1) return result("pass", "前排加热");
-      return result("fail", seats || "无座椅加热");
+      var found = findParam(car, ["前排座椅功能"]);
+      if (!found) return result("unknown", "未标注座椅功能");
+      if (found.value.indexOf("加热") !== -1) return result("pass", "前排加热");
+      return result("fail", found.value);
     },
 
     seatVent: function (car) {
-      var seats = getValue(car, ["前排座椅功能"]);
-      if (seats.indexOf("通风") !== -1) return result("pass", "前排通风");
-      return result("fail", seats || "无座椅通风");
+      var found = findParam(car, ["前排座椅功能"]);
+      if (!found) return result("unknown", "未标注座椅功能");
+      if (found.value.indexOf("通风") !== -1) return result("pass", "前排通风");
+      return result("fail", found.value);
     },
 
     seatMassage: function (car) {
-      var seats = getValue(car, ["前排座椅功能"]);
-      if (seats.indexOf("按摩") !== -1) return result("pass", "前排按摩");
-      return result("fail", seats || "无座椅按摩");
+      var found = findParam(car, ["前排座椅功能"]);
+      if (!found) return result("unknown", "未标注座椅功能");
+      if (found.value.indexOf("按摩") !== -1) return result("pass", "前排按摩");
+      return result("fail", found.value);
     },
 
     speakers: function (car) {
       var raw = getValue(car, ["扬声器数量", "喇叭数量"]);
-      if (!raw) return result("fail", "未找到扬声器数量");
+      if (!raw) return result("unknown", "未标注扬声器数量");
       var counts = [];
       var re = /(\d+)\s*喇叭/g;
       var match;
@@ -470,7 +487,7 @@
         var single = parseNumber(raw);
         if (single !== null) counts.push(single);
       }
-      if (!counts.length) return result("fail", raw);
+      if (!counts.length) return result("unknown", raw);
       var base = counts[0];
       var max = Math.max.apply(null, counts);
       var priceMatch = raw.match(/[(（]\s*(\d+)\s*元\s*[)）]/) || raw.match(/(\d+)\s*元/);
@@ -485,33 +502,38 @@
     },
 
     heatPump: function (car) {
-      var value = getValue(car, ["热泵空调"]);
-      if (value.indexOf("标配") !== -1) return result("pass", "标配");
-      return result("fail", value || "无热泵空调");
+      var found = findParam(car, ["热泵空调"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注热泵空调");
+      if (found.value.indexOf("标配") !== -1) return result("pass", "标配");
+      return result("fail", found.value);
     },
 
     rearVent: function (car) {
-      var value = getValue(car, ["后座出风口", "后排空调出风口"]);
-      if (value.indexOf("标配") !== -1) return result("pass", "标配");
-      return result("fail", value || "无后排出风口");
+      var found = findParam(car, ["后座出风口", "后排空调出风口"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注后排出风口");
+      if (found.value.indexOf("标配") !== -1) return result("pass", "标配");
+      return result("fail", found.value);
     },
 
     amap: function (car) {
-      var brand = getValue(car, ["地图品牌", "车机地图"]);
-      if (brand.indexOf("高德") !== -1) return result("pass", "高德");
-      return result("fail", brand || "未标注地图品牌");
+      var found = findParam(car, ["地图品牌", "车机地图"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注地图品牌");
+      if (found.value.indexOf("高德") !== -1) return result("pass", "高德");
+      return result("fail", found.value);
     },
 
     carplay: function (car) {
-      var link = getValue(car, ["手机互联/映射", "手机互联", "手机映射"]);
-      if (/carplay|carlink/i.test(link)) return result("pass", link);
-      return result("fail", link || "无 CarPlay / CarLink");
+      var found = findParam(car, ["手机互联/映射", "手机互联", "手机映射"]);
+      if (!found || isBlank(found.value)) return result("unknown", "未标注手机互联");
+      if (/carplay|carlink/i.test(found.value)) return result("pass", found.value);
+      return result("fail", found.value);
     },
 
     catl: function (car) {
-      var cells = getValue(car, ["电芯品牌", "电池品牌"]);
-      if (cells.indexOf("宁德时代") !== -1) return result("pass", cells);
-      return result("skip", cells || "非宁德时代");
+      var found = findParam(car, ["电芯品牌", "电池品牌"]);
+      if (!found || isBlank(found.value)) return result("skip", "未标注电芯品牌");
+      if (found.value.indexOf("宁德时代") !== -1) return result("pass", found.value);
+      return result("skip", found.value);
     },
   };
 
@@ -522,6 +544,134 @@
       };
     }
   });
+
+  function infoValue(car, row) {
+    var kind = row.kind;
+    var found;
+    var text = "";
+    var missing = false;
+
+    function explicitAbsent(names, absentText) {
+      found = findParam(car, names);
+      if (!found) {
+        missing = true;
+        return "未标注";
+      }
+      if (isBlank(found.value)) return absentText;
+      return found.value;
+    }
+
+    switch (kind) {
+      case "brand":
+        text = getValue(car, ["厂商"]) || car.brand || "";
+        break;
+      case "level":
+        text = getValue(car, ["级别"]) || car.level || "";
+        break;
+      case "guidePrice": {
+        var guide = typeof car.guidePrice === "number" ? car.guidePrice : getNumber(car, ["厂商指导价(元)", "厂商指导价"]);
+        text = guide === null ? "" : guide.toFixed(2);
+        break;
+      }
+      case "dealerPrice": {
+        var dealer = typeof car.dealerPrice === "number" ? car.dealerPrice : getNumber(car, ["经销商参考价", "经销商报价"]);
+        text = dealer === null ? "" : dealer.toFixed(2);
+        break;
+      }
+      case "landing": {
+        var landing = landingPrice(car);
+        text = landing === null ? "" : landing.toFixed(2);
+        break;
+      }
+      case "size": {
+        var length = getNumber(car, ["长度(mm)"]);
+        var width = getNumber(car, ["宽度(mm)"]);
+        var height = getNumber(car, ["高度(mm)"]);
+        if (length !== null && width !== null && height !== null) {
+          text = length + "×" + width + "×" + height;
+        }
+        break;
+      }
+      case "width": {
+        var bodyWidth = getNumber(car, ["宽度(mm)"]);
+        text = bodyWidth === null ? "" : String(bodyWidth);
+        break;
+      }
+      case "range":
+        text = getValue(car, ["CLTC纯电续航里程(km)", "CLTC纯电续航里程"]);
+        break;
+      case "battery":
+        text = getValue(car, ["电池能量(kWh)", "电池容量(kWh)"]);
+        break;
+      case "cells":
+        text = getValue(car, ["电芯品牌", "电池品牌"]);
+        break;
+      case "chargeTime": {
+        var hours = getNumber(car, ["快充时间(小时)", "快充时间"]);
+        var rawTime = getValue(car, ["快充时间(小时)", "快充时间"]);
+        if (hours !== null && hours > 0 && !/分钟|小时/.test(rawTime)) {
+          text = Math.round(hours * 60) + " 分钟（30→80%）";
+        } else {
+          text = rawTime;
+        }
+        break;
+      }
+      case "wheelbase":
+        text = getValue(car, ["轴距(mm)"]);
+        break;
+      case "trunk":
+        text = getValue(car, ["后备厢容积(L)"]);
+        break;
+      case "frunkVolume":
+        text = explicitAbsent(["前备厢容积(L)", "前备厢容积"], "无");
+        break;
+      case "powerTailgate":
+        text = explicitAbsent(["电动后备厢", "电动尾门"], "无");
+        break;
+      case "sensorTailgate":
+        text = explicitAbsent(["感应后备厢", "感应尾门"], "无");
+        break;
+      case "adasSystem":
+        text = explicitAbsent(["辅助驾驶系统"], "无");
+        break;
+      case "adasRoads":
+        text = explicitAbsent(["辅助驾驶路段"], "未标注");
+        break;
+      case "cockpitSystem": {
+        found = findParam(car, ["车机系统"]);
+        if (!found) {
+          missing = true;
+          text = "未标注";
+        } else if (isBlank(found.value) || /^\d+$/.test(found.value)) {
+          missing = true;
+          text = "未标注";
+        } else {
+          text = found.value;
+        }
+        break;
+      }
+      case "centerScreen": {
+        found = findParam(car, ["中控屏幕尺寸", "中控屏尺寸"]);
+        text = found ? found.value : "";
+        break;
+      }
+      case "phoneLink":
+        text = explicitAbsent(["手机互联/映射", "手机互联", "手机映射"], "无");
+        break;
+      case "wirelessPower":
+        text = explicitAbsent(["手机无线充电功率", "无线充电功率"], "无");
+        break;
+      default:
+        text = "";
+        break;
+    }
+
+    text = clean(text);
+    if (!text || isBlank(text) || /未标注|未公布|无法判断|待查|暂无/.test(text)) {
+      missing = true;
+    }
+    return { text: text || "未标注", missing: missing };
+  }
 
   function evaluateCar(car) {
     var overrides = (car && car.overrides) || {};
@@ -579,9 +729,9 @@
         if (!activeIds[item.id]) return;
         if (item.status === "pass") {
           pass += 1;
-        } else if (item.status === "fail") {
+        } else if (item.status === "fail" || item.status === "unknown") {
           fail += 1;
-          unmet.push({ id: item.id, label: item.label, note: item.note });
+          unmet.push({ id: item.id, label: item.label, note: item.note, status: item.status });
         } else {
           skipped += 1;
         }
@@ -643,6 +793,7 @@
     chipTops: chipTops,
     cockpitChip: cockpitChip,
     evaluateCar: evaluateCar,
+    infoValue: infoValue,
     activeRules: activeRules,
     computeRanking: computeRanking,
     scoreMap: scoreMap,

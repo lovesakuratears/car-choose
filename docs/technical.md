@@ -1,14 +1,14 @@
 # 选车辅助工具 · 技术文档
 
-- 版本：v1.0（2026-12-21）
+- 版本：v1.1（2026-12-21）
 - 对应需求：[requirements.md](./requirements.md)
-- 线上形态：GitHub Pages 静态站点（`https://lovesakuratears.github.io/car-choose/`）
+- 线上形态：纯静态站点，通过 deployment 插件部署；GitHub 仓库（`https://github.com/lovesakuratears/car-choose.git`）仅做代码托管，不使用 GitHub Pages
 
 ## 1. 技术选型
 
 | 维度 | 选择 | 理由 |
 | --- | --- | --- |
-| 构建 | 无构建，原生 HTML/CSS/JS | 纯静态、零依赖，GitHub Pages 直接托管；`file://` 与 WebView 也能跑 |
+| 构建 | 无构建，原生 HTML/CSS/JS | 纯静态、零依赖，任意静态托管即可；`file://` 与 WebView 也能跑 |
 | 框架 | 无框架，原生 DOM + 事件委托 | 数据量（270 行 × N 列）可控，避免引入运行时与打包链 |
 | 模块 | IIFE + 全局命名空间 `CC`，并兼容 CommonJS 导出 | 传统 `<script>` 在 `file://` 下可用；同一份文件可被 Node 单元测试 `require` |
 | 路由 | Hash 路由（`#/import`、`#/compare`、`#/score`） | 静态托管无需服务端 rewrite；APK/WebView 无 history 兼容问题 |
@@ -28,8 +28,8 @@
 │  ├─ css/app.css               # 设计变量、布局、表格、组件、响应式、打印
 │  └─ js/
 │     ├─ data/catalog.js        # 24 个分组 / 270 个参数目录（含 ★ 标记）
-│     ├─ data/seed.js           # 6 台示例车全部参数 + 备注 + 参考分
-│     ├─ core/rules.js          # 33 项计分规则元数据 + 2 项非计分标记
+│     ├─ data/seed.js           # 6 台内置车：全部参数 + 关注总表展示文本 + 备注 + 来源
+│     ├─ core/rules.js          # 35 项判定元数据 + 57 行关注总表布局（FOCUS_ROWS）
 │     ├─ core/scoring.js        # 参数归一化、自动判定、排名、手工校正合并
 │     ├─ core/parser.js         # 链接解析、HTML 表格解析、文本解析
 │     ├─ core/store.js          # 状态、localStorage、车型/关注项 CRUD
@@ -73,7 +73,7 @@
 1. **粘贴链接**：解析出车型 ID、列数、链接类型，并展示「跨域限制说明 + 下一步」。若用户已在设置中填写代理，可点击「通过代理抓取」尝试拉取 HTML，成功则自动进入 HTML 解析流程，失败给出明确错误与回退建议。
 2. **粘贴网页内容（主）**：在汽车之家对比页全选复制，粘贴到文本框，用 `DOMParser` 解析表格。适用于能正常打开对比页的用户。
 3. **粘贴参数文本（主）**：支持 Tab 分隔的多车对比表、多空格分隔、以及「参数名：值」的单车清单。适用于从 Excel、聊天记录、网页复制出的纯文本。
-4. **示例数据**：内置 6 台车全部参数，保证首次打开即可体验完整对比、评分与导出。
+4. **内置初始数据**：首次打开即以 `选车对比.xlsx` 的 6 台车作为默认车型库（含全部参数、关注项默认勾选、33 分制评分结果），不空白、不标注「示例车」；随时可「清空数据」或用「恢复初始数据」回到该状态。
 
 代理约定（可选）：
 
@@ -117,30 +117,33 @@
 
 ```js
 state = {
-  v: 1,
+  v: 2,
   cars: [{
     id, name, trim, brand, level,
     guidePrice, dealerPrice, source, remark,
     params: { '基本参数': { '厂商指导价(元)': '14.78万', ... }, ... },
-    overrides: { landing: { status: 'pass'|'fail'|'skip'|'auto', note, optionalPrice } }
+    focusCells: { 'info-brand': '吉利银河', 'width': '1920mm（...）', 'summary-unmet': '算力不足', ... },
+    overrides: { landing: { status: 'pass'|'fail'|'unknown'|'skip'|'auto', note, optionalPrice } }
   }],
-  focus: { landing: true, width: true, ... },   // 关注项开关
+  focus: { 'info-brand': true, landing: true, ..., catl: true },   // 57 行关注项开关
   settings: { proxyUrl: '' },
   updatedAt: 0
 }
 ```
 
 - 参数按「分组 → 参数名」二级嵌套，天然兼容不同分组下的重名参数（如两处「CLTC纯电续航里程(km)」）。
-- `overrides.status = 'auto'` 或键不存在时使用自动判定；`pass/fail/skip` 为手工结果，优先级最高。
-- 车型 `id` 由 `seed-*`（示例）或 `car-<timestamp>-<rand>`（导入）生成。
+- `focusCells` 保存 `选车对比.xlsx`「我的关注」中的展示文本，仅用于让页面与表格逐格一致；导入的新车没有此字段，改用 `infoValue` / 判定结果渲染。
+- `overrides.status = 'auto'` 或键不存在时使用自动判定；`pass/fail/unknown/skip` 为手工结果，优先级最高。
+- 车型 `id` 由 `seed-*`（内置车）或 `car-<timestamp>-<rand>`（导入）生成。
 
 ### 4.2 localStorage
 
-- 键：`car-choose.state.v1`；值：`JSON.stringify(state)`。
+- 键：`car-choose.state.v2`；值：`JSON.stringify(state)`。旧版 `car-choose.state.v1` 会在启动时自动迁移（保留车型与关注项，补全 57 行关注项），迁移后删除旧键。
+- 首次启动（无任何本地数据）直接使用内置 6 台车；v2 中 `cars: []` 表示用户主动清空，不会被重新填充。
 - 写入：每次变更后 120 ms 防抖写入，`beforeunload` 立即落盘。
 - 读取：启动时解析并做形状校验；版本不符或损坏时丢弃并给出提示（不阻塞页面）。
 - 同步：监听 `window.storage`，其他标签页修改后本页热更新。
-- 容量：6 台示例车约 100 KB，`localStorage` 5 MB 足够；参数为纯文本，不做图片缓存。
+- 容量：6 台内置车约 120 KB，`localStorage` 5 MB 足够；参数为纯文本，不做图片缓存。
 
 ### 4.3 车型集合联动
 
@@ -154,11 +157,14 @@ state = {
 
 关注评分不缓存分数，始终基于当前 `state.cars + state.focus + overrides` 现算，避免集合不同步。
 
+`clearCars()` 置空 `state.cars`；`restoreInitial()` 用 `defaultState()` 重建（6 台内置车 + 57 行关注项全开 + 清空手工校正），仅保留 `settings.proxyUrl`。两者都需二次确认。
+
 ## 5. 评分引擎
 
-### 5.1 规则结构
+### 5.1 规则结构与关注总表布局
 
 ```js
+// 判定规则（RULES，35 项：33 计分 + 无边框车门灰显 + 宁德时代标记）
 {
   id: 'tops',
   group: '智驾',
@@ -166,12 +172,19 @@ state = {
   desc: '严格口径：≥200 TOPS 才计分，未标注记 0',
   scored: true,               // false = 仅展示/标记
   evaluate(car) -> {
-    status: 'pass'|'fail'|'skip',
+    status: 'pass'|'fail'|'unknown'|'skip',
     note: '高通骁龙 8650 → 200 TOPS',
     optionalPrice: 3800       // 可选，选装加价（元）
   }
 }
+
+// 关注总表布局（FOCUS_LAYOUT → FOCUS_ROWS，57 行，逐行对齐 xlsx「我的关注」）
+// 每行：{ id, type: 'scored'|'info'|'marker'|'skip', group, label, desc, scored, kind? }
+// info 行的 id 形如 'info-brand'，kind 决定取哪个参数（brand/level/guidePrice/...）
 ```
+
+- `FOCUS_GROUPS` 固定 6 组顺序：基础信息 → 三电与续航 → 车身与空间 → 智驾 → 座舱车机 → 舒适配置。
+- 信息行（22 行）不参与计分；`type: 'marker'`（宁德时代）与 `type: 'skip'`（无边框车门）也不计分，分别显示黄底标记与灰底。
 
 ### 5.2 参数取值
 
@@ -215,41 +228,46 @@ state = {
 - 每个（车 × 关注项）先取 `override`，否则自动结果；`auto` 视为未手工干预。
 - 计分集合 = `focus[id] === true && rule.scored === true`。
 - 得分 = 计分集合内 `status === 'pass'` 的数量；分母 = 计分集合大小。
+- `pass` 得 1 分，`fail` 与 `unknown`（未标注）都得 0 分并计入「未满足项」，`skip` 不计入。
 - 排名：得分降序 → 落地价升序（无价排后）→ 名称升序；同分同价并列名次（1,1,3 式）。
-- 缺失项 = 计分集合内 `fail` 的规则；`skip` 不参与得分、不计入缺失。
 
 ### 5.5 与 xlsx 的一致性验证
 
-`seed.js` 内置参考分（32/30/28/19/18/16）仅用于自动校验与单测。自测用例会：
+`seed.js` 逐车保存「我的关注」展示文本（`focusCells`）与全部参数；自动判定另行计算分数。自测用例会：
 
-1. 载入 6 台示例车，跑自动判定；
-2. 断言每台得分与参考分一致、排名一致、每项判定与「评分明细」一致；
-3. 验证删除一台后其余车排名重算、评分页与对比页车辆集合相同。
+1. 用 6 台内置车跑自动判定，断言得分 32/30/28/19/18/16、排名 1–6、车型列顺序与 xlsx 一致；
+2. 断言 57 行关注总表的分组与行顺序、22 个信息行的 id 顺序；
+3. 断言配色变量：绿 `#C6EFCE`、红 `#FFC7CE`、黄 `#FFEB9C`、灰 `#EDEDED`、标记 `#FFD966`；
+4. 验证删除一台后其余车排名重算、评分页与对比页车辆集合相同。
 
 ## 6. 导出
 
-- **CSV**：首行 `\uFEFF` + 表头；字段含逗号/引号/换行时双引号包裹并转义；对比页导出全部分组，评分页导出排名 + 明细矩阵。
+- **CSV**：首行 `\uFEFF` + 表头；字段含逗号/引号/换行时双引号包裹并转义；对比页导出全部分组，评分页导出排名 + 57 行「我的关注总表」。
 - **Excel**：生成 HTML `<table>`，加 `<meta charset="utf-8">`，MIME 为 `application/vnd.ms-excel`，扩展名 `.xls`；Excel/WPS 可直接打开并保留表格结构。
-- 下载：`Blob + URL.createObjectURL + <a download>`；若环境不支持（部分 WebView），降级为在新窗口展示内容并提示手动保存。
+- 评分导出的明细表第一列为车型（顺序同页面），状态用 `✓ / ✗ / ? / —` 与 `◆`（宁德时代）表示，未标注显示为 `?`。
+- 下载：`Blob + URL.createObjectURL + <a download>`；若环境不支持（部分 WebView），降级为弹窗展示内容并提示手动保存。
 - 文件名：`选车对比_全部参数_YYYY-MM-DD.csv` / `选车评分_YYYY-MM-DD.xls`。
 
 ## 7. 页面与交互实现
 
-- `render()` 按路由分发到 `renderImport / renderCompare / renderScore`；状态变更统一 `store.subscribe(render)`。
+- `render()` 按路由分发到 `renderImport / renderCompare / renderScore`；状态变更统一 `store.subscribe(render)`。默认路由为 `#/score`，非法 hash 会被替换。
 - 事件使用容器级委托（`data-action`），避免大量监听器；重绘后交互不失效。
 - 弹窗：自定义确认框（Promise）替代 `window.confirm`，便于移动端与自动化测试。
 - 提示：右下角 Toast，3 s 自动消失。
 - 表格：`position: sticky` 固定表头与首列，移动端横向滚动；分组行可折叠（状态存内存）。
-- 评分单元格点击循环「自动 → 满足 → 不满足 → 不计分」，并即时持久化；键盘可用（按钮语义）。
+- 关注总表：`renderFocusTable` 按 `FOCUS_ROWS` 逐行渲染，顶部 3 行汇总（总分 / 排名 / 未满足项数），中间按 6 个分组插入分组行，底部 3 行（未满足 / 缺失项、备注、数据来源），与 xlsx「我的关注」同构。
+- 计分单元格点击循环「自动 → 满足 → 不满足 → 未标注 → 不计分」，并即时持久化；键盘可用（按钮语义）。
+- 配色：绿 `--pass-bg #C6EFCE`、红 `--fail-bg #FFC7CE`、黄 `--unknown-bg #FFEB9C`、灰 `--skip-bg #EDEDED`、标记 `--marker-bg #FFD966`；状态同时用 `✓/✗/?/—/◆` 区分，不只依赖颜色。
 - 关注项面板显示「已选 x / 计分 y」，全选/清空/恢复默认按钮。
-- 页脚展示数据仅本机保存、示例数据来源与版本。
+- 页脚展示数据仅本机保存、内置数据来源与版本。
 
-## 8. 部署（GitHub Pages）
+## 8. 部署（deployment 插件，不使用 GitHub Pages）
 
-1. 推送 `main` 分支到 `https://github.com/lovesakuratears/car-choose.git`；
-2. 仓库 Settings → Pages → Source 选 `Deploy from a branch` → `main` / `/(root)`；
-3. 访问 `https://lovesakuratears.github.io/car-choose/`；
-4. 全部使用相对路径，无 `.nojekyll` 需求（无下划线目录）；无构建产物，推送即生效。
+1. 本地自测通过后提交并推送 `main` 分支到 `https://github.com/lovesakuratears/car-choose.git`（仓库仅作代码托管）；
+2. 使用 deployment 插件把仓库根目录作为纯静态站点发布（无需构建命令、无需产物目录）；
+3. 插件返回可访问地址，作为线上入口；
+4. 全部使用相对路径，无下划线目录，任何静态托管都能直接服务；
+5. 后续更新：改动 → 自测 → 提交推送 → 重新部署。
 
 ## 9. APK / WebView 预留
 
@@ -266,19 +284,24 @@ state = {
 - 链接解析：对比页 / 车型页 / 非法链接。
 - 文本解析：Tab 多车、多空格、单车「参数名：值」、分组标题、列数不齐。
 - HTML 解析：标准对比表、缺表头、含分组行。
-- 评分：6 台示例车逐项断言、总分/排名、必要备注（选装 +3800、1920mm、J6M 128T）。
-- 存储：增删车型、关注项、手工校正的持久化往返；同名车型导入按更新处理。
-- 导出：CSV 转义、BOM、表头顺序。
+- 评分：6 台内置车逐项断言（未标注按不达标计）、总分/排名、必要备注（选装 +3800、1920mm、J6M 128T）。
+- 关注总表：57 行、6 分组、22 个信息行、字段顺序。
+- 存储：首次打开即 6 台车、清空后恢复初始数据、v1 → v2 迁移、增删车型与手工校正持久化。
+- 导出：CSV 转义、BOM、表头顺序、57 行明细。
 
 ### 10.2 浏览器端自测（Playwright / Chrome DevTools）
 
-1. 打开 `#/import`，载入示例数据 → 跳转 `#/compare`，断言 6 列、270 行、24 分组；
-2. 删除 AION i60 → 对比页 5 列，评分页 5 列且排名重算；
-3. 取消「HUD」关注 → 评分页矩阵无 HUD 行，分母 32；
-4. 刷新页面 → 车辆数、关注项、排名保持；
-5. 粘贴示例文本 → 预览表出现，加入后车辆集合两页一致；
-6. 导出 CSV → 内容含表头与 6 台车，字段无乱码；
-7. 375px 视口截图检查布局；桌面截图检查整体视觉。
+1. 首次打开 → 直接进入 `#/score`，断言 6 台车、得分 32/30/28/19/18/16、无「示例车」字样；
+2. 关注总表 57 行 + 6 分组 + 3 汇总 + 3 说明；绿/红/黄/灰四色与宁德时代标记均渲染，实测背景色为 `C6EFCE / FFEB9C / EDEDED`；
+3. `#/compare` 断言 6 列、270 行、24 分组、表头评分 32/33；
+4. 删除 AION i60 → 对比页 5 列，评分页 5 列且排名重算；
+5. 取消「HUD」关注 → 总表少一行（56），分母 32；
+6. 刷新页面 → 车辆数、关注项保持，`localStorage` 为 `car-choose.state.v2`；
+7. 手工校正把 tops 改为满足 → 首车 32/32；单元格点击五态循环；
+8. 粘贴格式样例 → 预览表出现，加入后车辆集合两页一致；
+9. 清空数据 → 空状态 → 恢复初始数据 → 回到 6 台车与 32/33；
+10. 导出 CSV → 内容含表头与 6 台车、无乱码；评分导出含「我的关注总表」；
+11. 390px 视口无横向溢出；桌面截图检查整体视觉与配色。
 
 自测脚本与临时产物放在仓库外，仓库只保留可交付代码与文档。
 

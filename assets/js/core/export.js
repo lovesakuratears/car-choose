@@ -68,14 +68,16 @@
     return { header: rows[0], rows: rows.slice(1), labels: labels };
   }
 
-  function statusMark(item) {
+  function statusMark(item, row) {
+    if (row && row.type === "marker") return item.status === "pass" ? "◆" : "—";
     if (item.status === "pass") return "✓";
     if (item.status === "fail") return "✗";
+    if (item.status === "unknown") return "?";
     return "—";
   }
 
-  function cellText(item) {
-    var text = statusMark(item);
+  function cellText(item, row) {
+    var text = statusMark(item, row);
     if (item.note) text += " " + item.note;
     if (item.optionalPrice) text += "（选装 +" + item.optionalPrice + " 元）";
     return text;
@@ -104,26 +106,37 @@
     };
 
     var active = result.activeRules;
-    var detailRows = result.rows.map(function (row) {
+    var detailRows = (cars || []).map(function (car) {
+      var row = result.rows.find(function (entry) {
+        return entry.car.id === car.id;
+      });
+      if (!row) return null;
       var byId = {};
       row.rows.forEach(function (item) {
         byId[item.id] = item;
       });
       return { row: row, byId: byId };
-    });
+    }).filter(Boolean);
     var detail = {
-      title: "评分明细（只含关注项）",
-      header: ["分组", "判定项", "口径"].concat(detailRows.map(function (entry) {
+      title: "我的关注总表（只含关注项）",
+      header: ["分组", "参数项", "口径"].concat(detailRows.map(function (entry) {
         return carLabel(entry.row.car) + "（" + entry.row.score + "/" + entry.row.total + "）";
       })),
       rows: [],
     };
-    (CC.RULES || []).forEach(function (rule) {
-      if (focus && focus[rule.id] === false) return;
-      var line = [rule.group, rule.label + (rule.scored ? "" : "（不计分）"), rule.desc];
+    var focusRows = CC.FOCUS_ROWS || CC.RULES || [];
+    focusRows.forEach(function (row) {
+      if (focus && focus[row.id] === false) return;
+      var line = [row.group, row.label + (row.scored ? "" : "（不计分）"), row.desc];
       detailRows.forEach(function (entry) {
-        var item = entry.byId[rule.id];
-        line.push(item ? cellText(item) : "—");
+        if (row.type === "info") {
+          var cells = entry.row.car.focusCells || {};
+          var info = cells[row.id] || ccScoring().infoValue(entry.row.car, row).text;
+          line.push(info || "未标注");
+          return;
+        }
+        var item = entry.byId[row.id];
+        line.push(item ? cellText(item, row) : "—");
       });
       detail.rows.push(line);
     });

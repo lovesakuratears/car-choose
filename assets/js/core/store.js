@@ -3,8 +3,9 @@
   "use strict";
 
   var CC = global.CC = global.CC || {};
-  var STORAGE_KEY = "car-choose.state.v1";
-  var VERSION = 1;
+  var STORAGE_KEY = "car-choose.state.v2";
+  var LEGACY_KEY = "car-choose.state.v1";
+  var VERSION = 2;
 
   function clean(value) {
     if (value === null || value === undefined) return "";
@@ -21,16 +22,21 @@
 
   function defaultFocus() {
     var focus = {};
-    (CC.RULES || []).forEach(function (rule) {
-      focus[rule.id] = true;
+    var rows = CC.FOCUS_ROWS || CC.RULES || [];
+    rows.forEach(function (row) {
+      focus[row.id] = true;
     });
     return focus;
+  }
+
+  function initialCars() {
+    return clone(CC.SEED_CARS || []).map(normalizeCar).filter(Boolean);
   }
 
   function defaultState() {
     return {
       v: VERSION,
-      cars: [],
+      cars: initialCars(),
       focus: defaultFocus(),
       settings: { proxyUrl: "" },
       updatedAt: Date.now(),
@@ -45,7 +51,7 @@
       var item = raw[ruleId];
       if (!item || typeof item !== "object") return;
       var status = clean(item.status);
-      if (["pass", "fail", "skip", "auto"].indexOf(status) === -1) return;
+      if (["pass", "fail", "unknown", "skip", "auto"].indexOf(status) === -1) return;
       if (status === "auto") return;
       var override = { status: status };
       if (clean(item.note)) override.note = clean(item.note);
@@ -78,6 +84,12 @@
     };
     if (raw.chipAnalysis && typeof raw.chipAnalysis === "object") {
       car.chipAnalysis = raw.chipAnalysis;
+    }
+    if (raw.focusCells && typeof raw.focusCells === "object") {
+      car.focusCells = {};
+      Object.keys(raw.focusCells).forEach(function (id) {
+        car.focusCells[id] = clean(raw.focusCells[id]);
+      });
     }
     if (raw.reference && typeof raw.reference === "object") {
       car.reference = raw.reference;
@@ -164,11 +176,28 @@
       return focus;
     }
 
+    function buildState(parsed, fallbackCars) {
+      var cars = Array.isArray(parsed.cars)
+        ? parsed.cars.map(normalizeCar).filter(Boolean)
+        : [];
+      if (!cars.length && fallbackCars) cars = initialCars();
+      return {
+        v: VERSION,
+        cars: cars,
+        focus: normalizeFocus(parsed.focus),
+        settings: {
+          proxyUrl: parsed.settings && typeof parsed.settings.proxyUrl === "string" ? parsed.settings.proxyUrl : "",
+        },
+        updatedAt: parsed.updatedAt || Date.now(),
+      };
+    }
+
     function load() {
       if (!storage) return;
       var raw;
       try {
         raw = storage.getItem(STORAGE_KEY);
+        if (!raw) raw = storage.getItem(LEGACY_KEY);
       } catch (error) {
         lastError = "本地存储读取失败";
         return;
@@ -176,24 +205,18 @@
       if (!raw) return;
       try {
         var parsed = JSON.parse(raw);
-        if (!parsed || parsed.v !== VERSION) {
-          lastError = "本地数据版本不兼容，已使用默认状态";
+        if (!parsed || (parsed.v !== VERSION && parsed.v !== 1)) {
+          lastError = "本地数据版本不兼容，已使用初始数据";
           return;
         }
-        var cars = Array.isArray(parsed.cars)
-          ? parsed.cars.map(normalizeCar).filter(Boolean)
-          : [];
-        state = {
-          v: VERSION,
-          cars: cars,
-          focus: normalizeFocus(parsed.focus),
-          settings: {
-            proxyUrl: parsed.settings && typeof parsed.settings.proxyUrl === "string" ? parsed.settings.proxyUrl : "",
-          },
-          updatedAt: parsed.updatedAt || Date.now(),
-        };
+        var migrating = parsed.v === 1;
+        state = buildState(parsed, migrating);
+        if (migrating) {
+          saveNow();
+          if (storage.removeItem) storage.removeItem(LEGACY_KEY);
+        }
       } catch (error) {
-        lastError = "本地数据解析失败，已使用默认状态";
+        lastError = "本地数据解析失败，已使用初始数据";
       }
     }
 
@@ -265,7 +288,8 @@
     }
 
     function setFocus(id, enabled) {
-      if (!CC.RULE_MAP || !CC.RULE_MAP[id]) return false;
+      var known = (CC.RULE_MAP && CC.RULE_MAP[id]) || (CC.FOCUS_ROW_MAP && CC.FOCUS_ROW_MAP[id]);
+      if (!known) return false;
       state.focus[id] = Boolean(enabled);
       touch();
       return true;
@@ -294,7 +318,7 @@
         touch();
         return true;
       }
-      if (["pass", "fail", "skip"].indexOf(patch.status) === -1) return false;
+      if (["pass", "fail", "unknown", "skip"].indexOf(patch.status) === -1) return false;
       var override = { status: patch.status };
       if (clean(patch.note)) override.note = clean(patch.note);
       if (patch.optionalPrice !== undefined && patch.optionalPrice !== null && patch.optionalPrice !== "") {
@@ -324,7 +348,7 @@
           delete car.overrides[ruleId];
           return;
         }
-        if (["pass", "fail", "skip"].indexOf(patch.status) === -1) return;
+        if (["pass", "fail", "unknown", "skip"].indexOf(patch.status) === -1) return;
         var override = { status: patch.status };
         if (clean(patch.note)) override.note = clean(patch.note);
         if (patch.optionalPrice !== undefined && patch.optionalPrice !== null && patch.optionalPrice !== "") {
@@ -343,21 +367,25 @@
       notify();
     }
 
-    function loadSample() {
-      var seeds = clone(CC.SEED_CARS || []);
-      return addCars(seeds);
+    function restoreInitial() {
+      var proxy = state.settings.proxyUrl;
+      state = defaultState();
+      state.settings.proxyUrl = proxy;
+      saveNow();
+      notify();
     }
 
     function focusSummary() {
       var enabled = 0;
       var scored = 0;
-      (CC.RULES || []).forEach(function (rule) {
-        if (state.focus[rule.id] !== false) {
+      var rows = CC.FOCUS_ROWS || CC.RULES || [];
+      rows.forEach(function (row) {
+        if (state.focus[row.id] !== false) {
           enabled += 1;
-          if (rule.scored) scored += 1;
+          if (row.scored) scored += 1;
         }
       });
-      return { enabled: enabled, scored: scored, total: (CC.RULES || []).length };
+      return { enabled: enabled, scored: scored, total: rows.length };
     }
 
     function replaceStateFromStorage() {
@@ -401,7 +429,7 @@
       applyOverrides: applyOverrides,
       setProxy: setProxy,
       resetAll: resetAll,
-      loadSample: loadSample,
+      restoreInitial: restoreInitial,
       focusSummary: focusSummary,
       flush: function () {
         if (saveTimer) {
